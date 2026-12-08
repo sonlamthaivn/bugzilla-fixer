@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bugzilla Bugfix"
+  short_description: "Đọc bug từ link Bugzilla, sửa bug đã rõ, chuyển trạng thái kèm comment ngắn"
+  default_prompt: "Dùng $bugzilla-bugfix xử lý các bug trong link Bugzilla này: sửa những bug đã hiểu rõ trong repo game tương ứng; bug cần tester bổ sung thì NeedInfo kèm comment; nên làm sau thì Later; không phải lỗi thì Won't fix; bug cần tôi quyết định thì báo tôi trước. Cuối cùng báo cáo ngắn gọn."

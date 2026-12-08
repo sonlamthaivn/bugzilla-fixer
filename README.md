@@ -1,0 +1,142 @@
+# Trợ Lý Fix Bug
+
+Giao diện web chạy trên máy bạn để xử lý bug Bugzilla bằng AI: dán link, chọn dự án, bấm một nút. Agent (Claude Code, Codex hoặc Antigravity, chạy bằng tài khoản của chính bạn) sửa những bug đã rõ trong repo game và cập nhật Bugzilla; bug nào cần thêm thông tin hoặc cần bạn quyết định sẽ hiện ra một trang để bạn trả lời từng bug, rồi agent sửa tiếp.
+
+Trợ lý xưng "mình" và gọi bạn là "bạn". Comment gửi tester cũng vậy: chào người tạo bug bằng tên rồi cảm ơn họ (xem *Comment gửi tester*). Prompt gửi agent giữ giọng trung tính.
+
+## Cần có
+
+- Node.js 20 trở lên (không cần `npm install`: không có thư viện ngoài).
+- Python 3 (script của skill chỉ dùng thư viện chuẩn).
+- Tài khoản Bugzilla, lưu cho skill đi kèm repo (thư mục `skill/bugzilla-bugfix`):
+  `python3 skill/bugzilla-bugfix/scripts/bugzilla.py config set-server <url> --login <email> --password <mật-khẩu>`
+- Ít nhất một agent CLI đã đăng nhập; agent chạy bằng tài khoản của bạn:
+  - **Claude Code** (`claude`), mặc định;
+  - **Codex** (`codex`; nếu không có trong PATH, server tự dùng bản đi kèm ChatGPT.app);
+  - **Antigravity** (`agy`).
+
+  Chọn engine trong *Tuỳ chọn nâng cao* khi tạo lượt; engine chưa cài hiện "(chưa cài)".
+
+## Chạy
+
+```bash
+git clone <địa-chỉ-repo> tro-ly-fix-bug
+cd tro-ly-fix-bug
+cp config.example.json config.json   # rồi đặt "projectRoots" là thư mục chứa các repo game
+npm start                            # http://127.0.0.1:4870
+```
+
+`npm run dev` tự khởi động lại khi sửa code server; `npm test` chạy test (không tốn token, không đụng Bugzilla).
+
+## Cách dùng
+
+1. **Sửa bug mới**: dán link Bugzilla (một bug, nhiều bug mỗi dòng một link, hoặc link list/saved search), nhập tên dự án (gợi ý từ các repo git trong các thư mục `projectRoots`; để trống thì dùng repo đã gắn với product), thêm yêu cầu nếu muốn, chọn engine / model / effort, bấm **▶ Bắt đầu sửa bug**.
+   - Danh sách model lấy thẳng từ CLI của từng engine, giống bộ chọn model trong VS Code, không tốn token: Claude Code (lệnh `initialize` của chế độ stream-json), Codex (`codex app-server`, `model/list`), Antigravity (`agy models`). Ô Effort chỉ hiện các mức model đó hỗ trợ (Antigravity ghi sẵn effort trong tên model).
+   - **Mặc định** = model trong cấu hình của chính CLI (với Codex là `~/.codex/config.toml`). **Khác…** để gõ tên model tuỳ ý; **↻ tải lại** khi vừa cập nhật CLI.
+2. Server tải bug bằng script của skill, rồi chạy agent trong repo game. Log hiện trực tiếp: bước, lệnh agent chạy, lỗi, chi phí.
+3. Agent ghi quyết định cho từng bug. Với ô **Tự động chuyển trạng thái trên Bugzilla** (bật sẵn), bug **Đã sửa / Làm sau / Không phải lỗi** được chuyển trạng thái kèm comment ngay. Bỏ chọn ô này thì agent sửa xong sẽ **dừng lại** (trạng thái *Chờ bạn chuyển trạng thái*): bạn xem lại, sửa comment hoặc dán ảnh nếu cần, rồi bấm chuyển **từng bug** hoặc **Chuyển tất cả** khi muốn.
+4. Bug **Cần xác nhận** hoặc **Cần thông tin** hiện trong mục *Cần bạn trả lời*. Với từng bug, chọn:
+   - **Trả lời để mình sửa tiếp**: viết thông tin hoặc quyết định của bạn (dán ảnh được);
+   - **Gửi NeedInfo cho tester** (bug cần thông tin): sửa câu hỏi, dán ảnh nếu muốn; bug chuyển RESOLVED NeedInfo kèm comment (ảnh thành tệp đính kèm trên Bugzilla);
+   - **Để sau**: không đổi gì. Bug NeedInfo để sau nằm ở mục **NeedInfo chưa gửi**, luôn có nút **Gửi NeedInfo lên Bugzilla** (ở trang lượt và trang dự án).
+5. Bấm **Gửi & sửa tiếp**: agent nối tiếp phiên cũ (không phải đọc lại từ đầu), sửa theo câu trả lời, rồi lặp lại bước 3–4 cho tới khi xong.
+
+### Hết token giữa chừng: làm tiếp với model khác
+
+Khi agent dừng giữa chừng (hết lượt dùng / token, quota, rate limit, giới hạn chi phí; hoặc lỗi, bị huỷ, server khởi động lại), lượt báo lý do (với Claude Code kèm giờ được dùng lại) và hiện khung **Làm tiếp với model khác**:
+
+- Chọn engine / model / effort. Nếu là hết token, khung gợi ý sẵn một engine khác đã cài.
+- Sửa **Lệnh cho agent (prompt)** (dán ảnh được); **Xem prompt đầy đủ sẽ gửi** để xem đúng nội dung agent nhận.
+- Context được giữ theo cách tốt nhất có thể:
+  - **cùng engine**: nối tiếp đúng phiên cũ, chỉ đổi model, nên agent nhớ toàn bộ hội thoại;
+  - **engine từng chạy lượt này**: nối tiếp phiên cũ của nó, kèm lời báo agent kia đã làm gì;
+  - **engine mới**: phiên mới nhận bàn giao: `digest.md`, tiến độ trong `plan.json`, code đã sửa (chưa commit) trong repo, câu trả lời của bạn, yêu cầu thêm và ghi chú cuối của agent trước.
+- Quyết định của vòng bị dừng chưa được gửi lên Bugzilla; vòng làm tiếp hoàn tất rồi mới cập nhật như bình thường. Các vòng sau (trả lời câu hỏi) dùng engine / model mới.
+- **Huỷ** rồi **Làm tiếp** ngay cũng được: trợ lý đợi agent cũ dừng hẳn rồi mới chạy vòng mới. Lúc đang cập nhật Bugzilla thì không huỷ được (nút Huỷ mờ đi), để không bug nào bị cập nhật dở dang.
+
+Code sửa nằm trong working tree của repo game, không tự commit.
+
+### Quản lý theo dự án
+
+Cột trái liệt kê các dự án, kèm số bug *chờ trả lời* (hỏi), *chờ chuyển trạng thái* (chuyển) và *NeedInfo chưa gửi* (NI). Trang một dự án gom mọi thứ của dự án đó:
+
+- **Việc chờ bạn**: lượt đang chạy, lượt chờ trả lời, lượt chờ chuyển trạng thái.
+- **NeedInfo chưa gửi** và **Đã gửi NeedInfo, chờ tester**.
+- **Bug của dự án**: mỗi bug một dòng theo quyết định mới nhất qua các lượt, lọc theo Cần bạn / Đã sửa / Cần thông tin / …
+- **Lượt chạy**: trạng thái, chi phí, dung lượng, nút giải phóng / xoá từng lượt.
+
+### Nhiều lượt cùng lúc trong một dự án
+
+Một dự án chạy được nhiều lượt cùng lúc, miễn là các lượt không làm cùng một bug:
+
+- Lượt mới **bỏ qua các bug mà agent của lượt khác đang làm** (vòng đầu, vòng trả lời hay vòng làm tiếp) và chỉ làm các bug còn lại. Bug bị bỏ qua hiện dưới bảng bug, kèm link tới lượt đang sửa nó. Nếu mọi bug đều đang có lượt khác làm, lượt mới xong ngay và không tốn token.
+- **Gửi & sửa tiếp** và **Làm tiếp** chỉ phải đợi khi bug của vòng đó đang được lượt khác làm; trợ lý báo rõ bug nào, lượt nào. Gửi NeedInfo hay chọn *Để sau* thì không phải đợi.
+- Các agent sửa chung một working tree. Agent nào cũng được dặn chỉ sửa phần cho bug của mình, tự sửa tay khi cần hoàn tác (không `git checkout` / `restore` / `stash` / `reset`), và nếu check hỏng ở code mình không sửa thì báo lại chứ không sửa. Hai bug khác nhau mà phải sửa chung một file thì hai agent vẫn có thể giẫm chân nhau: khi đó nên đợi lượt trước xong rồi mới chạy lượt sau.
+
+### Bug NeedInfo không bị sửa lại
+
+Bug đã chốt **Cần thông tin** (chưa gửi, đã gửi hay để sau) được dự án ghi nhớ. Các lượt sau của cùng dự án **không đưa bug đó cho agent** (agent không đọc và không tốn token cho nó), chỉ hiện "đang giữ" kèm nút gửi NeedInfo, cho tới khi có thông tin mới:
+
+- tester comment thêm hoặc đổi trạng thái bug trên Bugzilla (ví dụ reopen): lượt sau tự đưa bug cho agent và báo agent đọc comment mới;
+- bạn trả lời bug đó cho agent;
+- hoặc bạn bấm **Để mình xử lý lại ở lượt sau**.
+
+### Dán ảnh
+
+Các ô yêu cầu, trả lời và comment đều nhận ảnh: **⌘V** (ảnh chụp màn hình), kéo thả, hoặc *chọn ảnh…*. Ảnh lớn được thu nhỏ (cạnh dài tối đa 1600px, dưới ~900 KB). Ảnh trong yêu cầu và câu trả lời được đưa cho agent xem; ảnh trong comment gửi tester được đính kèm lên bug Bugzilla.
+
+### Bộ nhớ
+
+Phần lớn dung lượng là ảnh/video đính kèm tải từ Bugzilla và log chi tiết của agent (mỗi lượt vài MB đến vài chục MB). Trang tổng quan và trang dự án có:
+
+- **Giải phóng**: xoá ảnh/video tải về và log chi tiết của các lượt đã xong; quyết định, comment, tóm tắt và bug NeedInfo đang giữ vẫn còn.
+- **Xoá lượt cũ…**: xoá hẳn các lượt cũ hơn số ngày bạn nhập (bug NeedInfo đang giữ vẫn còn).
+- Từng lượt cũng có nút **Giải phóng** và **Xoá lượt**.
+
+Tự động: lượt đã xong quá 7 ngày được giải phóng, ảnh dán không dùng tới quá 7 ngày bị xoá (đổi ở mục `cleanup` trong `config.json`).
+
+### Comment gửi tester
+
+Agent chỉ viết phần nội dung: ngắn gọn, rõ ràng, đủ ý. Server ghép thêm một bộ lời có sẵn: câu chào gọi người tạo bug bằng tên (với bug đã sửa thì báo đã sửa), rồi một câu nhờ kiểm tra lại hoặc cảm ơn. Nhãn "Đã sửa: …" của agent được bỏ đi vì câu chào đã nói thay. Mỗi bug lấy một bộ theo số bug, nên các bug trong cùng lượt có lời khác nhau. Ví dụ:
+
+```
+Chào Linh, mình đã sửa lỗi này:
+Popup Lose và các nút to hơn (popup x1.15, nút Replay và Next Battle x1.25).
+Nhờ Linh kiểm tra lại giúp nhé.
+```
+
+Tên gọi của người tạo bug lấy theo thứ tự:
+
+1. `testerNames` trong `config.json`, theo login Bugzilla hoặc phần trước "@": `"testerNames": { "tester01": "Lan", "qa.minh": "Minh" }`. Chắc nhất, và có dấu;
+2. tên gọi trong tên thật (real name) của tài khoản Bugzilla: "Nguyễn Thị Linh" → Linh, "Linh Nguyen" → Linh;
+3. không có tên (tài khoản chỉ có login như `tester01`): gọi "bạn".
+
+Comment không dùng "anh", "chị", "em" vì trợ lý không biết người nhận là ai. Trong giao diện, ô comment hiện đúng câu sẽ đăng lên Bugzilla; sửa ở đó thì câu đã sửa được giữ nguyên, không ghép thêm. Các bộ lời (Đã sửa, Cần thông tin, Làm sau, Không phải lỗi, Trùng) nằm trong `server/voice.js`, sửa hoặc thêm thoải mái. Giữ chúng ngắn (skill từ chối comment dài quá 700 ký tự) và đừng nhắc tới build.
+
+Bật / tắt cho từng lượt bằng ô **Thêm lời chào và cảm ơn trong comment gửi tester** trong form *Sửa bug mới*: bỏ chọn thì comment của lượt đó chỉ có nội dung (trang lượt ghi "comment chỉ có nội dung"). `"testerVoice": false` trong `config.json` chỉ đổi mặc định của ô này.
+
+### Mini game đập bug
+
+Trong lúc agent làm việc (lượt đang tải bug, sửa hoặc cập nhật Bugzilla), trang lượt có khung **Đập bug giải khuây** ngay dưới robot. Nút **Đập bug** trên thanh trên cùng mở cùng trò chơi đó trong một cửa sổ, ở trang nào cũng được.
+
+- Bấm **▶ Bắt đầu**: một ván 30 giây, bug thò lên từ 9 cái hố; đập bằng chuột, chạm màn hình hoặc phím 1–9. Bug xanh +10, bug vàng +50, đập nhầm robot trợ lý -30; trúng 5 cú liền thì điểm nhân đôi. Càng về cuối bug lên càng nhanh và càng nhiều.
+- Có tiếng 8-bit và nhạc nền (tạo bằng Web Audio, không có tệp âm thanh); nút loa để tắt / bật tiếng. Lựa chọn này và kỷ lục được lưu trong trình duyệt.
+- Ván tự tạm dừng khi bạn chuyển tab, chuyển sang ứng dụng khác, đóng cửa sổ game hoặc rời trang; **Esc** cũng tạm dừng. Trang lượt cập nhật trực tiếp không làm gián đoạn ván; lượt xong giữa chừng thì khung game vẫn ở lại cho tới hết ván.
+- Cửa sổ game có một dòng báo số dự án đang được sửa và số bug đang chờ bạn, kèm link **Xem ngay**.
+
+## Tuỳ chỉnh
+
+Chép `config.example.json` thành `config.json` (không đưa lên git) để đổi cổng, thư mục dự án, model, effort, chế độ quyền của agent, giới hạn chi phí mỗi vòng (`maxBudgetUsd`), v.v.
+
+- `permissionMode: "auto"` (mặc định): lệnh trong danh sách cho phép chạy ngay, lệnh khác do bộ phân loại an toàn của Claude Code quyết định. Nếu agent hay bị từ chối lệnh cần thiết, thêm lệnh đó vào `allowedTools` hoặc đổi sang `acceptEdits`.
+- **Codex**: chạy `codex exec --json` với sandbox `workspace-write` (sửa được repo game và thư mục làm việc của lượt, không có mạng). Đổi bằng `engines.codex.sandbox`. Codex chỉ báo số token, không báo chi phí USD.
+- **Antigravity**: chạy `agy -p` ở chế độ `auto` (`engines.antigravity.mode`, cũng là mặc định của agy): agy tự duyệt việc sửa file và các lệnh an toàn, còn lệnh sắp ra khỏi sandbox của agy thì một agent khác soát xét trước, giống `permissionMode: "auto"` của Claude. Lệnh khớp allow rule chạy ngay, không qua soát xét: đó là các mục `Bash(...)` trong `allowedTools` đổi thành `command(...)`, cộng với `engines.antigravity.allow`. Lệnh nào agy vẫn đòi duyệt thì khi chạy ngầm sẽ bị từ chối và **cả lượt dừng**: lượt báo "bị chặn lệnh" kèm nguyên văn lệnh đó. Nếu tin lệnh ấy, thêm rule vào `engines.antigravity.allow`, ví dụ `"allow": ["command(npm run build)"]` (cộng thêm vào danh sách mặc định, không thay nó), rồi bấm **Làm tiếp**. Muốn chặt hơn thì đặt `mode: "accept-edits"`: chỉ lệnh khớp allow rule mới chạy, và mọi lệnh trong chuỗi (`a && b | c`) đều phải khớp.
+  - Chế độ auto do Google bật theo từng tài khoản. Với tài khoản chưa có auto, agy chạy chế độ default: app vẫn cho agent sửa file trong repo game và thư mục làm việc của lượt (rule `write_file`), nhưng chỉ chạy được lệnh trong allow list, và nhật ký lượt sẽ báo "chưa được Google bật chế độ auto". Log của agy cho từng lượt nằm ở `work/agy-<thời điểm>.log` trong thư mục của lượt, và bị xoá khi giải phóng lượt.
+- Engine `mock`: agent giả để thử giao diện, không sửa code. Khi dùng mock với link thật, **bỏ chọn Tự động chuyển trạng thái** để không đổi trạng thái bug thật.
+- `cleanup`: `compactAfterDays` (mặc định 7) giải phóng lượt đã xong sau số ngày đó; `deleteAfterDays` (mặc định 0 = không) xoá hẳn lượt cũ; `uploadsAfterDays` (mặc định 7) xoá ảnh dán không dùng tới. Đặt 0 để tắt từng quy tắc.
+
+## An toàn
+
+- Server chỉ nghe trên `127.0.0.1`: nó sửa repo trên máy và đăng comment lên Bugzilla bằng tài khoản của bạn. Nó cũng từ chối yêu cầu thay đổi đến từ trang web khác và yêu cầu mang tên host lạ, để một trang web bạn đang mở không thể tạo lượt hay cập nhật Bugzilla thay bạn. Mở giao diện bằng `http://127.0.0.1:4870` hoặc `http://localhost:4870`.
+- Mật khẩu Bugzilla chỉ nằm trong `~/.config/bugzilla-kit/config.json` của skill; server không đọc và không trả mật khẩu qua API.
+- Agent được dặn không tự cập nhật Bugzilla và không commit; việc cập nhật do server làm bằng script của skill.

@@ -1,0 +1,14 @@
+{
+  "name": "tro-ly-fix-bug",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Trợ Lý Fix Bug: a local web UI that fetches Bugzilla bugs, lets a coding agent (Claude Code, Codex or Antigravity) fix them in your game repo, asks you what it cannot decide, and updates Bugzilla.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/*.test.js"
+  }
+}

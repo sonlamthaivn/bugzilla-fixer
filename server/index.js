@@ -1,0 +1,183 @@
+// HTTP server: JSON API + Server-Sent Events for live runs + the static UI in public/.
+// Binds to 127.0.0.1 only: it can edit local repos and post to Bugzilla as the configured user, so it
+// also refuses writes from other web pages (Origin) and requests under other host names (DNS rebinding).
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ROOT, loadConfig } from "./config.js";
+import { createKit } from "./kit.js";
+import { createEngines, engineAvailable, engineType } from "./engines.js";
+import { createRunManager, HttpError } from "./runs.js";
+import { listProjects } from "./projects.js";
+import { createModelCatalog } from "./models.js";
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const UPLOAD_LIMIT = 15e6;
+
+function send(res, status, body) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", c => {
+      size += c.length;
+      if (size > limit) { reject(new HttpError(413, "Dữ liệu quá lớn.")); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function readBody(req) {
+  const buf = await readRaw(req, 1e6);
+  if (!buf.length) return {};
+  try { return JSON.parse(buf.toString("utf8")); } catch { throw new HttpError(400, "JSON không hợp lệ"); }
+}
+
+function sendFile(res, file, type) {
+  res.writeHead(200, { "Content-Type": type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
+  fs.createReadStream(file).pipe(res);
+}
+
+function serveStatic(res, urlPath) {
+  const publicDir = path.join(ROOT, "public");
+  const file = path.normalize(path.join(publicDir, urlPath === "/" ? "index.html" : urlPath));
+  if (!file.startsWith(publicDir + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404); res.end("Not found"); return;
+  }
+  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" });
+  fs.createReadStream(file).pipe(res);
+}
+
+// Served on loopback: only loopback host names (a rebinding page would carry its own name).
+function hostAllowed(req, cfg) {
+  if (!LOOPBACK.has(String(cfg.host))) return true;
+  return LOOPBACK.has(String(req.headers.host || "").replace(/:\d+$/, "").toLowerCase());
+}
+
+// Browsers send Origin with every POST/DELETE; scripts and tests send none.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+function openStream(req, res) {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+  const ping = setInterval(() => res.write(": ping\n\n"), 20000);
+  const closers = [() => clearInterval(ping)];
+  req.on("close", () => closers.forEach(fn => fn()));
+  return {
+    write: (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`),
+    onClose: fn => closers.push(fn),
+  };
+}
+
+export function createServer({ cfg = loadConfig(), kit, engines, manager, models } = {}) {
+  kit = kit || createKit(cfg);
+  engines = engines || createEngines(cfg);
+  manager = manager || createRunManager({ cfg, kit, engines });
+  models = models || createModelCatalog(cfg);
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const route = (method, pattern) => (req.method === method ? pattern.exec(url.pathname) : null);
+    let m;
+    try {
+      if (!hostAllowed(req, cfg)) throw new HttpError(403, "Host không hợp lệ.");
+      if (!url.pathname.startsWith("/api/")) return serveStatic(res, url.pathname);
+      if (req.method !== "GET" && !sameOrigin(req)) throw new HttpError(403, "Chặn yêu cầu đến từ trang web khác.");
+
+      if (route("GET", /^\/api\/config$/)) {
+        return send(res, 200, {
+          skillDir: cfg.skillDir, skillFound: fs.existsSync(kit.script), projectRoots: cfg.projectRoots,
+          engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, cleanup: cfg.cleanup,
+          engineInfo: Object.fromEntries(Object.entries(cfg.engines).map(([name, e]) => [name, { available: engineAvailable(e), type: engineType(name, e), model: e.model || "", effort: e.effort || "" }])),
+          model: (cfg.engines[cfg.engine] || {}).model || "", effort: (cfg.engines[cfg.engine] || {}).effort || "",
+        });
+      }
+      if (route("GET", /^\/api\/projects$/)) return send(res, 200, listProjects(cfg, await kit.productMap()));
+      if (route("GET", /^\/api\/models$/)) {
+        const engine = url.searchParams.get("engine") || cfg.engine;
+        if (!cfg.engines[engine]) throw new HttpError(400, `Engine "${engine}" chưa được cấu hình.`);
+        return send(res, 200, await models.list(engine, { refresh: url.searchParams.get("refresh") === "1" }));
+      }
+      if (route("GET", /^\/api\/overview$/)) return send(res, 200, manager.overview());
+      if ((m = route("GET", /^\/api\/projects\/([0-9a-f]{12})$/))) return send(res, 200, await manager.project(m[1]));
+      if ((m = route("POST", /^\/api\/projects\/([0-9a-f]{12})\/bugs\/(\d+)\/needinfo$/))) return send(res, 200, await manager.sendNeedinfo(m[1], m[2], await readBody(req)));
+      if ((m = route("POST", /^\/api\/projects\/([0-9a-f]{12})\/bugs\/(\d+)\/release$/))) return send(res, 200, manager.release(m[1], m[2]));
+      if ((m = route("POST", /^\/api\/projects\/([0-9a-f]{12})\/cleanup$/))) return send(res, 200, manager.cleanup({ ...(await readBody(req)), key: m[1] }));
+      if (route("POST", /^\/api\/cleanup$/)) return send(res, 200, manager.cleanup({ ...(await readBody(req)), key: null }));
+
+      if (route("POST", /^\/api\/uploads$/)) return send(res, 201, manager.uploads.save(await readRaw(req, UPLOAD_LIMIT)));
+      if ((m = route("GET", /^\/api\/uploads\/([\w.-]+)$/))) {
+        const file = manager.uploads.open(m[1]);
+        if (!file) throw new HttpError(404, "Không có ảnh này.");
+        return sendFile(res, file.path, file.type);
+      }
+
+      if (route("GET", /^\/api\/events$/)) {
+        // "Something changed": the sidebar and project pages reload what they show.
+        const stream = openStream(req, res);
+        let timer = null;
+        const off = manager.watch(() => {
+          clearTimeout(timer);
+          timer = setTimeout(() => stream.write("change", {}), 150);
+        });
+        stream.onClose(() => { clearTimeout(timer); off(); });
+        stream.write("hello", {});
+        return;
+      }
+
+      if (route("GET", /^\/api\/runs$/)) return send(res, 200, manager.list());
+      if (route("POST", /^\/api\/runs$/)) return send(res, 201, manager.view(await manager.create(await readBody(req))));
+      if ((m = route("GET", /^\/api\/runs\/([\w-]+)$/))) return send(res, 200, manager.view(manager.get(m[1])));
+      if ((m = route("DELETE", /^\/api\/runs\/([\w-]+)$/))) return send(res, 200, manager.remove(m[1]));
+      if ((m = route("GET", /^\/api\/runs\/([\w-]+)\/events$/))) {
+        const run = manager.get(m[1]);
+        const stream = openStream(req, res);
+        stream.write("state", manager.view(run));
+        const off = manager.subscribe(run.id, (type, data) => stream.write(type, type === "state" ? manager.view(data) : data));
+        stream.onClose(off);
+        return;
+      }
+      if ((m = route("GET", /^\/api\/runs\/([\w-]+)\/images\/([\w.-]+)$/))) {
+        const file = manager.runImage(m[1], m[2]);
+        if (!file) throw new HttpError(404, "Không có ảnh này.");
+        return sendFile(res, file.path, file.type);
+      }
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/answers$/))) return send(res, 200, manager.view(await manager.answer(m[1], (await readBody(req)).answers)));
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/apply$/))) return send(res, 200, manager.view(await manager.apply(m[1], await readBody(req))));
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/bugs\/(\d+)\/apply$/))) return send(res, 200, await manager.applyBug(m[1], m[2], await readBody(req)));
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/cancel$/))) return send(res, 200, manager.view(manager.cancel(m[1])));
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/continue$/))) {
+        const body = await readBody(req);
+        const result = await manager.continueRun(m[1], body);
+        return send(res, 200, body.dryRun ? result : manager.view(result));
+      }
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/compact$/))) return send(res, 200, manager.compact(m[1]));
+      throw new HttpError(404, "Không có API này.");
+    } catch (error) {
+      if (!res.headersSent) send(res, error.status || 500, { error: error.message });
+      else res.end();
+    }
+  });
+  return { server, cfg, manager };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { server, cfg } = createServer();
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`Trợ Lý Fix Bug: http://${cfg.host}:${cfg.port}`);
+    if (!fs.existsSync(path.join(cfg.skillDir, "scripts", "bugzilla.py"))) {
+      console.warn(`Không thấy skill tại ${cfg.skillDir} (đặt "skillDir" trong config.json).`);
+    }
+  });
+}

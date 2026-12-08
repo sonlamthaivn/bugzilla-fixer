@@ -1,0 +1,153 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { createServer } from "../server/index.js";
+import { setup } from "./helpers.js";
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+
+async function start() {
+  const ctx = setup();
+  const { server } = createServer({ cfg: ctx.cfg, kit: ctx.kit, engines: ctx.engines });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const call = async (path, { method = "GET", body, headers = {} } = {}) => {
+    const res = await fetch(base + path, {
+      method, headers: { "Content-Type": "application/json", ...headers },
+      body: body === undefined ? undefined : typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body),
+    });
+    const type = res.headers.get("content-type") || "";
+    return { status: res.status, type, body: type.includes("json") ? await res.json() : await res.arrayBuffer() };
+  };
+  const until = async (path, test) => {
+    let last;
+    for (let i = 0; i < 300; i++) {
+      last = (await call(path)).body;
+      if (test(last)) return last;
+      await new Promise(r => setTimeout(r, 25));
+    }
+    throw new Error("timed out on " + path);
+  };
+  return { ...ctx, server, port, base, call, until };
+}
+
+test("API: projects, images, NeedInfo sends, freeing and deleting runs", async () => {
+  const { server, call, until, calls } = await start();
+  try {
+    const up = await call("/api/uploads", { method: "POST", body: PNG, headers: { "Content-Type": "image/png" } });
+    assert.equal(up.status, 201);
+    const image = await call(up.body.url);
+    assert.equal(image.type, "image/png");
+    assert.equal((await call("/api/uploads", { method: "POST", body: "<script>", headers: { "Content-Type": "image/png" } })).status, 415);
+    assert.equal((await call("/api/uploads/..%2Fconfig.json")).status, 404);
+
+    const created = await call("/api/runs", { method: "POST", body: { link: "101", project: "Game", images: [up.body.name] } });
+    assert.equal(created.status, 201);
+    const id = created.body.id;
+    let run = await until(`/api/runs/${id}`, r => r.status === "waiting");
+    assert.equal(run.images.length, 1);
+    assert.equal((await call(`/api/runs/${id}/images/${run.images[0]}`)).type, "image/png");
+    assert.deepEqual(run.bugs.map(b => b.state), ["question", "question", "applied"]);
+
+    const overview = (await call("/api/overview")).body;
+    assert.equal(overview.projects.length, 1);
+    const project = overview.projects[0];
+    assert.equal(project.key, run.key);
+    assert.equal(project.waiting, 2);
+    assert.ok(project.size > 0);
+
+    await call(`/api/runs/${id}/answers`, { method: "POST", body: { answers: { 101: { mode: "skip" }, 102: { mode: "skip" } } } });
+    run = await until(`/api/runs/${id}`, r => r.status === "done");
+    let page = (await call(`/api/projects/${run.key}`)).body;
+    assert.equal(page.bugs.find(b => b.id === "102").state, "needinfo");
+    assert.equal(page.runs.length, 1);
+
+    // The NeedInfo put off still has its button: send it from the project page, with an image.
+    const sent = await call(`/api/projects/${run.key}/bugs/102/needinfo`, { method: "POST", body: { comment: "Cần thêm thông tin: máy nào?", images: [up.body.name], runId: id } });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.after, "RESOLVED NeedInfo");
+    assert.equal(calls.plans.at(-1).plan.bugs["102"].attachments.length, 1);
+    page = (await call(`/api/projects/${run.key}`)).body;
+    assert.equal(page.bugs.find(b => b.id === "102").state, "sent");
+    assert.equal((await call(`/api/projects/${run.key}/bugs/102/release`, { method: "POST" })).status, 200);
+    assert.equal((await call(`/api/projects/${run.key}/bugs/999/needinfo`, { method: "POST", body: { comment: "x" } })).status, 404);
+
+    const compacted = await call(`/api/runs/${id}/compact`, { method: "POST" });
+    assert.ok(compacted.body.freed > 0);
+    assert.ok((await call(`/api/runs/${id}`)).body.compactedAt);
+    assert.equal((await call(`/api/runs/${id}`, { method: "DELETE" })).status, 200);
+    assert.equal((await call(`/api/runs/${id}`)).status, 404);
+    assert.equal((await call("/api/cleanup", { method: "POST", body: { mode: "delete" } })).body.count, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("API: other web pages and other host names are refused", async () => {
+  const { server, call, port } = await start();
+  try {
+    const evil = await call("/api/runs", { method: "POST", body: { link: "101", project: "Game" }, headers: { Origin: "https://evil.example", "Content-Type": "text/plain" } });
+    assert.equal(evil.status, 403);
+    assert.equal((await call("/api/runs")).body.length, 0, "nothing was created");
+    const own = await call("/api/cleanup", { method: "POST", body: {}, headers: { Origin: `http://127.0.0.1:${port}` } });
+    assert.equal(own.status, 200);
+    const rebound = await new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/overview", headers: { Host: `evil.example:${port}` } }, res => { res.resume(); resolve(res.statusCode); }).on("error", reject);
+    });
+    assert.equal(rebound, 403);
+    assert.equal((await call("/api/overview")).status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test("API: config, projects, create run, live events, answers, static UI", async () => {
+  const { cfg, kit, engines } = setup();
+  const { server } = createServer({ cfg, kit, engines });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const json = async (path, body) => {
+    const res = await fetch(base + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const config = await json("/api/config");
+    assert.equal(config.body.engine, "mock");
+    assert.equal(config.body.testerVoice, true, "the new-run form's default for the tester voice");
+    assert.ok(!JSON.stringify(config.body).includes("password"));
+    const projects = await json("/api/projects");
+    assert.deepEqual(projects.body.map(p => p.name), ["Game"]);
+
+    assert.equal((await json("/api/runs", { link: "" })).status, 400);
+    const created = await json("/api/runs", { link: "101", project: "Game" });
+    assert.equal(created.status, 201);
+    const id = created.body.id;
+
+    const events = await fetch(`${base}/api/runs/${id}/events`);
+    const reader = events.body.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.match(first, /^event: state/);
+    reader.cancel();
+
+    let run;
+    for (let i = 0; i < 200 && (!run || run.status !== "waiting"); i++) {
+      run = (await json(`/api/runs/${id}`)).body;
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.equal(run.status, "waiting");
+    assert.equal((await json(`/api/runs/${id}/answers`, { answers: {} })).status, 400);
+    assert.equal((await json(`/api/runs/${id}/answers`, { answers: { 101: { mode: "answer", text: "ok" }, 102: { mode: "skip" } } })).status, 200);
+    for (let i = 0; i < 200 && run.status !== "done"; i++) {
+      run = (await json(`/api/runs/${id}`)).body;
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.equal(run.status, "done");
+
+    const page = await fetch(base + "/");
+    assert.match(await page.text(), /Trợ Lý Fix Bug/);
+    assert.equal((await fetch(base + "/../package.json")).status, 404);
+  } finally {
+    server.close();
+  }
+});

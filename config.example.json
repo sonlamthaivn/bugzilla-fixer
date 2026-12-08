@@ -1,0 +1,27 @@
+{
+  "port": 4870,
+  "projectRoots": ["~/Projects"],
+  "engine": "claude",
+  "autoApply": true,
+  "testerVoice": true,
+  "testerNames": { "tester01": "Lan" },
+  "cleanup": { "compactAfterDays": 7, "deleteAfterDays": 0, "uploadsAfterDays": 7 },
+  "engines": {
+    "claude": {
+      "model": "",
+      "effort": "",
+      "permissionMode": "auto",
+      "maxBudgetUsd": null
+    },
+    "codex": {
+      "model": "",
+      "effort": "",
+      "sandbox": "workspace-write"
+    },
+    "antigravity": {
+      "model": "",
+      "effort": "",
+      "mode": "auto"
+    }
+  }
+}
