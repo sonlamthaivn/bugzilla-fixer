@@ -6,9 +6,11 @@ import { spawnSync } from "node:child_process";
 import { expandHome } from "./config.js";
 
 export function branchOf(dir) {
-  const r = spawnSync("git", ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" });
+  const r = spawnSync("git", ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", windowsHide: true });
   return r.status === 0 ? r.stdout.trim() : "";
 }
+
+const isDir = dir => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
 
 export function listProjects(cfg, productMap = {}) {
   const found = new Map();
@@ -34,12 +36,14 @@ export function listProjects(cfg, productMap = {}) {
 }
 
 // A typed project: a path, a folder name under a root, or empty (then the product map decides).
+// A path is kept the way runs compare them (path.resolve: no trailing slash, no "..").
 export function resolveProject(input, projects) {
   const text = String(input || "").trim();
   if (!text) return null;
   const asPath = expandHome(text);
   if (path.isAbsolute(asPath)) {
-    return fs.existsSync(asPath) ? { name: path.basename(asPath), path: asPath } : null;
+    const dir = path.resolve(asPath);
+    return isDir(dir) ? { name: path.basename(dir), path: dir } : null;
   }
   const lower = text.toLowerCase();
   const hit = projects.find(p => p.name.toLowerCase() === lower)

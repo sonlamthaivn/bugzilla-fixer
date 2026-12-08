@@ -5,6 +5,8 @@
 //   answers: every "- Bug <id>" line in the prompt -> "fixed"
 //   <work dir>/mock-limit-once exists: decide the first bug only, then stop like Claude Code does
 //   when the usage limit is hit (the file is removed, so the next turn works).
+//   <work dir>/mock-attach exists: round 1's "fixed" bugs list the file it names in "attachments", as
+//   an agent misled by a bug report could (the server must never send it).
 // Each prompt is appended to <work dir>/mock-prompts.txt.
 import fs from "node:fs";
 import path from "node:path";
@@ -37,10 +39,12 @@ if (fs.existsSync(limitFlag)) {
   }
   say(`Đã xử lý câu trả lời cho ${answered.length} bug.`);
 } else {
+  const attachFlag = path.join(workDir.trim(), "mock-attach");
+  const attach = fs.existsSync(attachFlag) ? { attachments: [fs.readFileSync(attachFlag, "utf8").trim()] } : {};
   ids.forEach((id, i) => {
     if (i === 0) plan.bugs[id] = { ...plan.bugs[id], action: "ask", question: "Mock: giữ hay bỏ avatar ở thanh trên? Đề xuất: giữ." };
     else if (i === 1) plan.bugs[id] = { ...plan.bugs[id], action: "needinfo", comment: "Cần thêm thông tin: bạn gửi giúp video tái hiện (mock).", question: "Mock: chưa rõ màn nào bị lỗi." };
-    else plan.bugs[id] = { ...plan.bugs[id], action: "fixed", comment: "Đã sửa (mock)." };
+    else plan.bugs[id] = { ...plan.bugs[id], action: "fixed", comment: "Đã sửa (mock).", ...attach };
   });
   emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "node scripts/check-example.cjs" } }] } });
   say(`Mock đã triage ${ids.length} bug.`);

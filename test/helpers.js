@@ -18,7 +18,8 @@ export function setup() {
   const calls = { apply: [], map: [], plans: [], login: [], logout: [] };
   // limitOnce: the next fetched run's agent stops on a usage limit after deciding one bug.
   // ids: the bugs a fetch returns (every bug of the world when null).
-  const flags = { limitOnce: false, ids: null };
+  // attach: a file the next fetched runs' agent lists as an attachment of its fixed bugs.
+  const flags = { limitOnce: false, ids: null, attach: "" };
   const productMap = {};
   // Bugzilla as the fake kit sees it: each bug's status and how many comments other people wrote.
   const world = Object.fromEntries(["101", "102", "103"].map(id => [id, { status: "CONFIRMED", resolution: "", others: 1 }]));
@@ -43,6 +44,7 @@ export function setup() {
       fs.writeFileSync(path.join(workDir, "digest.md"), `# ${bugs.length} bugs from http://bz (you: me).\n\n`
         + bugs.map(b => `## ${b.id} [${b.status}] ${b.summary}\nUI · by qa\n- qa: steps\n`).join("\n") + "\nSkipped: closed: 99\n");
       if (flags.limitOnce) { fs.writeFileSync(path.join(workDir, "mock-limit-once"), ""); flags.limitOnce = false; }
+      if (flags.attach) fs.writeFileSync(path.join(workDir, "mock-attach"), flags.attach);
       return { server: "http://bz", bugs, skipped: [{ id: 99, reason: "closed" }], plan };
     },
     async apply(workDir, ids) {

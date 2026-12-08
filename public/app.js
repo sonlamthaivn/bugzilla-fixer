@@ -66,12 +66,14 @@ const statusBadge = status => badge(status, STATUS[status] || status);
 const actionBadge = action => badge(action || "none", ACTION[action || ""] ?? action);
 const bugLink = bug => bug.link ? `<a href="${esc(bug.link)}" target="_blank" rel="noopener">#${esc(bug.id)}</a>` : `#${esc(bug.id)}`;
 const bugTitle = bug => `${bugLink(bug)} <span>${esc(bug.summary)}</span>`;
+// A link's text decoded; a stray "%" (not an escape) stays as typed instead of throwing.
+const safeDecode = text => { try { return decodeURIComponent(text); } catch { return text; } };
 const shortLink = link => {
   const text = String(link || "");
   const id = text.match(/id=(\d+)/);
   if (id && !/buglist/.test(text)) return `Bug ${id[1]}`;
   const named = text.match(/namedcmd=([^&]+)/);
-  if (named) return `List: ${decodeURIComponent(named[1].replace(/\+/g, " "))}`;
+  if (named) return `List: ${safeDecode(named[1].replace(/\+/g, " "))}`;
   return text.length > 60 ? text.slice(0, 57) + "…" : text;
 };
 
@@ -132,8 +134,9 @@ const drafts = (() => {
     get: (key, fallback) => (key in data ? data[key] : fallback),
     set(key, value) { data[key] = value; persist(); },
     clear(prefix) {
-      for (const key of Object.keys(data)) if (key === prefix || key.startsWith(prefix + ":")) delete data[key];
-      persist();
+      let gone = false;
+      for (const key of Object.keys(data)) if (key === prefix || key.startsWith(prefix + ":")) { delete data[key]; gone = true; }
+      if (gone) persist();
     },
   };
 })();
@@ -917,7 +920,7 @@ const CONTEXT_TEXT = {
   rejoin: "Engine này từng chạy lượt này: nối tiếp phiên cũ của nó, kèm lời báo agent kia đã làm gì (plan.json, git diff).",
   new: "Engine khác: một agent mới nhận bàn giao: digest.md, tiến độ trong plan.json, code đã sửa (chưa commit) trong repo, câu trả lời của bạn và ghi chú cuối của agent trước.",
 };
-const OUTCOME = { ok: "xong", limit: "hết lượt / token", denied: "bị chặn lệnh", error: "lỗi", cancelled: "huỷ", running: "đang chạy" };
+const OUTCOME = { ok: "xong", limit: "hết lượt / token", denied: "bị chặn lệnh", error: "lỗi", cancelled: "huỷ", running: "đang chạy", interrupted: "gián đoạn" };
 
 function contextMode(run, engine) {
   if (engine === run.options.engine && run.sessionId) return "resume";
@@ -1044,6 +1047,8 @@ const gamePanel = () => `<section class="panel game-panel">
 
 function renderRun(run) {
   current = run;
+  // A bug's edit (comment, images) is kept until the bug is on Bugzilla: a failed update loses nothing.
+  for (const bug of run.bugs) if (bug.state === "applied" || bug.state === "newer") drafts.clear(`e:${run.id}:${bug.id}`);
   const active = ACTIVE.has(run.status);
   const manual = run.options.autoApply === false;
   const questions = run.status === "waiting" ? run.bugs.filter(b => b.state === "question") : [];
@@ -1204,10 +1209,7 @@ async function perform(action, el) {
         const field = `e:${run.id}:${bug.id}`;
         edits[bug.id] = { comment: fieldText(field, bug.comment), images: imagesOf(field) };
       }
-      return withBusy(el, async () => {
-        await api(`/runs/${run.id}/apply`, { method: "POST", body: { edits } });
-        drafts.clear(`e:${run.id}`);
-      }, true);
+      return withBusy(el, () => api(`/runs/${run.id}/apply`, { method: "POST", body: { edits } }), true);
     }
     case "apply-bug": {
       const bug = run.bugs.find(b => b.id === d.bug);
@@ -1337,7 +1339,8 @@ function route() {
     view = { name: "login" };
     renderLogin();
   } else if ((m = hash.match(/^#\/run\/(.+)$/))) {
-    view = { name: "run", id: decodeURIComponent(m[1]), key: (overview && [...overview.projects].find(p => p.recent.some(r => r.id === decodeURIComponent(m[1]))) || {}).key };
+    const id = safeDecode(m[1]);
+    view = { name: "run", id, key: (overview && [...overview.projects].find(p => p.recent.some(r => r.id === id)) || {}).key };
     openRun(view.id);
   } else if ((m = hash.match(/^#\/project\/([0-9a-f]{12})$/))) {
     view = { name: "project", key: m[1] };

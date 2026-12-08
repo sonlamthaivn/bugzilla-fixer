@@ -13,7 +13,7 @@ import { HttpError } from "./errors.js";
 import { dress, givenName } from "./voice.js";
 import { pythonCommand, stopProcess } from "./command.js";
 import { createProjectStore, projectKey } from "./store.js";
-import { IMAGE_NAME, compactRunDir, createUploads, dirSize, freeableSize, imageType } from "./storage.js";
+import { IMAGE_NAME, compactRunDir, createUploads, dirSize, freeableSize, imageType, isStoredImage } from "./storage.js";
 
 export { HttpError };
 
@@ -42,7 +42,7 @@ const planRules = (workDir, voice = true) => [
   '- "needinfo" with "comment" (Vietnamese question for the tester) and "question" (Vietnamese: what you need, for the user, who may answer instead).',
   '- "ask" with "question" (Vietnamese: the decision, the options and your recommendation).',
   ...(voice ? ['Comments: content only, short, clear and complete; no greeting or thanks (the UI adds them). If you address the tester, call them "bạn" and yourself "mình".'] : []),
-  "Do not run `bugzilla.py apply` and do not commit: the UI updates Bugzilla after review.",
+  'Do not run `bugzilla.py apply`, add "attachments" or commit: the UI updates Bugzilla after review.',
   "Finish with a short Vietnamese summary.",
 ];
 
@@ -66,7 +66,7 @@ export function firstPrompt({ skillDir, workDir, request, images = [], news = []
 // engine/model. mode "resume": the same session goes on (it remembers everything); "rejoin": this
 // engine's earlier session goes on, told that another agent worked meanwhile; "new": a fresh session
 // takes the run over from the files (digest, plan.json, the repo's uncommitted changes) and a recap.
-export function continuePrompt({ mode, skillDir, workDir, request, previous, reason, decided = [], undecided = [], answers = [], notes = "", text = "", images = [], voice = true, python = "" }) {
+export function continuePrompt({ mode, skillDir, workDir, request, requestImages = [], previous, reason, decided = [], undecided = [], answers = [], notes = "", text = "", images = [], voice = true, python = "" }) {
   const task = `Task: ${String(text || "").trim() || "finish the work: triage and fix the bugs still undecided in plan.json, verify, and record the decisions."}`;
   const pictures = images.length ? [`Images from the user, look at them: ${images.join(", ")}`] : [];
   const todo = `Decided in plan.json: ${decided.join(", ") || "none"}. Still to decide: ${undecided.join(", ") || "none"}.`;
@@ -95,8 +95,10 @@ export function continuePrompt({ mode, skillDir, workDir, request, previous, rea
     ...pythonNote(python),
     SHARED_REPO,
     `- ${todo} Keep the decisions already made unless clearly wrong.`,
-    ...(answers.length ? ["- The user's answers so far:", ...answers.map(a => `  - Bug ${a.id}: ${a.text}`)] : []),
+    ...(answers.length ? ["- The user's answers so far:", ...answers.map(a => `  - Bug ${a.id}: ${a.text}`
+      + (a.images && a.images.length ? ` [images, look at them: ${a.images.join(", ")}]` : ""))] : []),
     `- Extra request from the user: ${String(request || "").trim() || "none"}.`,
+    ...(requestImages.length ? [`- Images from the user with that request, look at them: ${requestImages.join(", ")}`] : []),
     ...(notes ? [`- Last notes of the previous agent: ${notes}`] : []),
     task, ...pictures,
     ...planRules(workDir, voice),
@@ -186,7 +188,7 @@ export function createRunManager({ cfg, kit, engines }) {
   // The tester voice is chosen per run (options.testerVoice); runs from before that follow the config.
   const voiceOn = run => (run.options && run.options.testerVoice !== undefined ? run.options.testerVoice !== false : cfg.testerVoice !== false);
   // What comments call a bug's reporter: config.testerNames (by login, or the part before "@"), else
-  // the given name in their Bugzilla real name, else nothing ("chị").
+  // the given name in their Bugzilla real name, else nothing ("bạn").
   const nameOf = bug => {
     const login = String(bug.creator || "");
     const names = cfg.testerNames || {};
@@ -195,7 +197,12 @@ export function createRunManager({ cfg, kit, engines }) {
   const voiced = (run, action, text, bug) => (voiceOn(run) ? dress(action, text, bug.id, nameOf(bug)) : String(text || "").trim());
   const needsApply = b => !b.applied || b.applied.action !== b.action || b.applied.comment !== b.comment;
   const repoOf = run => (run.project ? run.project.path : null);
-  const runsOf = repo => [...runs.values()].filter(r => r.project && r.project.path === repo);
+  // A project is its folder, however the path was typed (a trailing slash, "..").
+  const runsOf = repo => {
+    if (!repo) return [];
+    const dir = path.resolve(repo);
+    return [...runs.values()].filter(r => r.project && path.resolve(r.project.path) === dir);
+  };
   const imagePath = (run, name) => path.join(run.workDir, "images", name);
   const describe = r => `#${r.id}: ${r.result}${r.after ? " → " + r.after : ""}${r.attached ? ` · ${r.attached} ảnh` : ""}${r.error ? " · " + r.error : ""}`;
 
@@ -381,6 +388,7 @@ export function createRunManager({ cfg, kit, engines }) {
 
   // One Bugzilla update at a time: kit.apply matches the script's log by time, and it is one account.
   let updating = 0; // updates queued or running
+  let fetching = 0; // fetch scripts running, cancelled runs' included until they exit
   function serial(fn) {
     updating += 1;
     const next = applyChain.then(fn);
@@ -389,24 +397,37 @@ export function createRunManager({ cfg, kit, engines }) {
     return next;
   }
 
-  // plan.json gets the comments as shown in the UI (dressed or edited): the script posts what it reads.
-  function syncComments(run, ids) {
+  // plan.json gets what the UI shows, since the script posts what it reads: the comments (dressed or
+  // edited), and as attachments only the images the user gave the bug (editEntry: bug.attach), taken
+  // from the run's images folder when their content is still what their names say. Anything else
+  // listed there (the agent writes plan.json too) never leaves the machine: dropped, and logged.
+  function syncPlan(run, ids) {
     const plan = kit.readPlan(run.workDir);
-    let changed = false;
+    let dirty = false;
     for (const id of ids) {
       const bug = find(run, id);
       const entry = plan.bugs && plan.bugs[id];
-      if (!bug || !entry || !bug.comment || entry.comment === bug.comment) continue;
-      entry.comment = bug.comment;
-      bug.said = bug.comment;
-      changed = true;
+      if (!bug || !entry) continue;
+      if (bug.comment && entry.comment !== bug.comment) {
+        entry.comment = bug.comment;
+        bug.said = bug.comment;
+        dirty = true;
+      }
+      const allowed = (bug.attach || []).map(name => imagePath(run, name)).filter(isStoredImage);
+      const listed = [].concat(entry.attachments ?? []).map(String);
+      const dropped = listed.filter(file => !allowed.includes(file));
+      if (dropped.length) log(run, { kind: "tool-error", text: `#${id}: không gửi tệp đính kèm không phải ảnh bạn dán (hoặc đã bị đổi): ${dropped.join(", ")}` });
+      const next = allowed.length ? allowed : undefined;
+      if (JSON.stringify(entry.attachments) === JSON.stringify(next)) continue;
+      if (next) entry.attachments = next; else delete entry.attachments;
+      dirty = true;
     }
-    if (changed) kit.writePlan(run.workDir, plan);
+    if (dirty) kit.writePlan(run.workDir, plan);
   }
 
   async function applyIds(run, ids) {
     if (!ids.length) return [];
-    syncComments(run, ids);
+    syncPlan(run, ids);
     step(run, `Đang cập nhật Bugzilla cho ${ids.length} bug…`);
     const results = await serial(() => kit.apply(run.workDir, ids));
     for (const r of results) {
@@ -438,18 +459,27 @@ export function createRunManager({ cfg, kit, engines }) {
     fs.mkdirSync(dir, { recursive: true });
     return files.map(file => {
       const target = path.join(dir, path.basename(file));
-      if (!fs.existsSync(target)) fs.copyFileSync(file, target);
+      // The agent can write in the work dir: a file there under this name is not trusted as is.
+      if (!isStoredImage(target)) fs.copyFileSync(file, target);
       return target;
     });
   }
 
-  // The user's edit of a decision goes into plan.json as well, so the next merge keeps it.
+  // The comment an edit leaves: the one typed, else the plan's or the run's. 400 when there is none.
+  function editedText(plan, bug, comment) {
+    const entry = (plan.bugs || {})[bug.id] || {};
+    const text = comment == null ? String(entry.comment || bug.comment || "").trim() : String(comment).trim();
+    if (!text) throw new HttpError(400, `Bug ${bug.id} cần comment cho tester.`);
+    return text;
+  }
+
+  // The user's edit of a decision goes into plan.json as well, so the next merge keeps it. The images
+  // given with it become the bug's attachments (bug.attach), the only ones syncPlan lets through.
   function editEntry(run, bug, { comment, images } = {}) {
     const plan = kit.readPlan(run.workDir);
     plan.bugs = plan.bugs || {};
     const entry = { ...(plan.bugs[bug.id] || {}), action: bug.action };
-    const text = comment == null ? String(entry.comment || bug.comment || "").trim() : String(comment).trim();
-    if (!text) throw new HttpError(400, `Bug ${bug.id} cần comment cho tester.`);
+    const text = editedText(plan, bug, comment);
     entry.comment = text;
     const files = copyImages(run, images);
     if (files.length) entry.attachments = files; else delete entry.attachments;
@@ -457,6 +487,7 @@ export function createRunManager({ cfg, kit, engines }) {
     kit.writePlan(run.workDir, plan);
     bug.comment = text;
     bug.said = text;
+    if (files.length) bug.attach = files.map(file => path.basename(file)); else delete bug.attach;
   }
 
   // Keeps an edited NeedInfo comment on the run's record (and in plan.json, which the agent owns
@@ -490,10 +521,16 @@ export function createRunManager({ cfg, kit, engines }) {
     if (!text) throw new HttpError(400, `Bug ${id} cần nội dung comment gửi tester.`);
     if (!base.server) throw new HttpError(400, `Mình chưa biết server Bugzilla của bug ${id}.`);
     const files = uploads.resolve(images);
+    const altered = files.filter(file => !isStoredImage(file)).map(file => path.basename(file));
+    if (altered.length) throw new HttpError(400, `Ảnh ${altered.join(", ")} đã bị đổi trên máy: bạn dán lại ảnh nhé.`);
     const dir = store.sendDir(repo);
-    fs.mkdirSync(dir, { recursive: true });
-    kit.writePlan(dir, { server: base.server, bugs: { [id]: { action: "needinfo", comment: text, ...(files.length ? { attachments: files } : {}) } } });
-    const [r] = await serial(() => kit.apply(dir, [id]));
+    // The project's plan file is written when this send's turn comes: one queued behind another
+    // would otherwise find it replaced.
+    const [r] = await serial(() => {
+      fs.mkdirSync(dir, { recursive: true });
+      kit.writePlan(dir, { server: base.server, bugs: { [id]: { action: "needinfo", comment: text, ...(files.length ? { attachments: files } : {}) } } });
+      return kit.apply(dir, [id]);
+    });
     const where = rec ? rec.run : null;
     if (!r || r.result === "error") {
       const message = (r && r.error) || "không cập nhật được Bugzilla";
@@ -673,7 +710,10 @@ export function createRunManager({ cfg, kit, engines }) {
         mode, skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, previous, reason, voice: voiceOn(run), python: pythonCommand(cfg.python).label,
         decided: entries.filter(([, e]) => e && e.action).map(([id]) => id),
         undecided: entries.filter(([, e]) => !e || !e.action).map(([id]) => id),
-        answers: run.bugs.filter(b => b.userAnswer || (b.userImages || []).length).map(b => ({ id: b.id, text: b.userAnswer || "(see the images)" })),
+        answers: run.bugs.filter(b => b.userAnswer || (b.userImages || []).length).map(b => ({
+          id: b.id, text: b.userAnswer || "(see the images)", images: (b.userImages || []).map(name => imagePath(run, name)),
+        })),
+        requestImages: (run.images || []).map(name => imagePath(run, name)),
         notes, text, images,
       }),
     };
@@ -682,7 +722,15 @@ export function createRunManager({ cfg, kit, engines }) {
   async function pipeline(run, flow) {
     try {
       step(run, "Đang tải bug từ Bugzilla…");
-      const work = await kit.fetch(run.link, run.workDir);
+      let work, child = null;
+      fetching += 1;
+      try {
+        // Cancel stops the script too (children), and Bugzilla counts as in use until it has exited.
+        work = await kit.fetch(run.link, run.workDir, { onSpawn: spawned => { child = spawned; children.set(run.id, spawned); } });
+      } finally {
+        fetching -= 1;
+        if (child && children.get(run.id) === child) children.delete(run.id);
+      }
       if (flow.cancelled) return;
       run.server = work.server;
       run.skipped = work.skipped;
@@ -800,6 +848,7 @@ export function createRunManager({ cfg, kit, engines }) {
     if (run.status === "applying") run.status = restingStatus(run);
     else if (ACTIVE.has(run.status)) run.status = "interrupted";
     run.working = null; // no agent survives a restart
+    for (const turn of run.turns || []) if (turn.outcome === "running") turn.outcome = "interrupted";
   }
   try { autoCleanup(); } catch (error) { console.warn("Dọn dữ liệu tự động lỗi:", error.message); }
   setInterval(() => { try { autoCleanup(); } catch { /* next time */ } }, 6 * 3600 * 1000).unref();
@@ -830,7 +879,7 @@ export function createRunManager({ cfg, kit, engines }) {
     // Bugzilla is in use with the saved account: bugs being fetched, or updates queued or running.
     // Signing in or out waits for that.
     bugzillaBusy() {
-      return updating > 0 || [...runs.values()].some(r => r.status === "fetching" || r.status === "applying");
+      return updating > 0 || fetching > 0 || [...runs.values()].some(r => r.status === "fetching" || r.status === "applying");
     },
 
     get(id) {
@@ -985,30 +1034,39 @@ export function createRunManager({ cfg, kit, engines }) {
       // Answers for the agent wait only if another run is working on those very bugs.
       const taken = claims(run, entries.filter(([bugId, a]) => a && a.mode === "answer" && find(run, bugId)).map(([bugId]) => find(run, bugId).id));
       if (taken.length) throw new HttpError(409, `Hiện ${busyText(taken)}: bạn đợi lượt đó xong rồi gửi nhé.`);
-      const toAgent = [], toTester = [];
-      let skipped = 0;
+      // Every answer is checked before any bug changes: a refused one loses none of the others.
+      const chosen = [];
       for (const [bugId, a] of entries) {
         const bug = find(run, bugId);
         if (!a || !bug || bug.handled || !QUESTION_ACTIONS.has(bug.action)) continue;
         const text = String(a.text || "").trim();
         if (a.mode === "answer" && (text || (a.images && a.images.length))) {
+          chosen.push({ mode: "answer", bug, a, text });
+        } else if (a.mode === "tester" && bug.action === "needinfo") {
+          const comment = String(a.comment || bug.comment || "").trim();
+          if (!comment) throw new HttpError(400, `Bug ${bug.id} cần nội dung hỏi tester.`);
+          chosen.push({ mode: "tester", bug, a, comment });
+        } else if (a.mode === "skip") {
+          chosen.push({ mode: "skip", bug });
+        }
+      }
+      if (!chosen.length) throw new HttpError(400, "Bạn chưa trả lời bug nào.");
+      const toAgent = [], toTester = [];
+      for (const { mode, bug, a, text, comment } of chosen) {
+        if (mode === "answer") {
           const files = copyImages(run, a.images);
           bug.handled = "answered";
           bug.userAnswer = text;
           bug.userImages = files.map(f => path.basename(f));
           toAgent.push({ id: bug.id, summary: bug.summary, text, images: files });
           if (bug.action === "needinfo" && run.project) store.dropHold(run.project.path, bug.id); // the user brought the news
-        } else if (a.mode === "tester" && bug.action === "needinfo") {
-          const comment = String(a.comment || bug.comment || "").trim();
-          if (!comment) throw new HttpError(400, `Bug ${bug.id} cần nội dung hỏi tester.`);
+        } else if (mode === "tester") {
           rememberComment(run, bug, comment);
           toTester.push({ id: bug.id, comment, images: a.commentImages || [] });
-        } else if (a.mode === "skip") {
+        } else {
           bug.handled = "skipped";
-          skipped += 1;
         }
       }
-      if (!toAgent.length && !toTester.length && !skipped) throw new HttpError(400, "Bạn chưa trả lời bug nào.");
       // Claimed now: the NeedInfo sends go first, and no new run may take these bugs meanwhile.
       if (toAgent.length) run.working = toAgent.map(a => a.id);
       save(run, true);
@@ -1043,10 +1101,12 @@ export function createRunManager({ cfg, kit, engines }) {
     async apply(id, { edits } = {}) {
       const run = this.get(id);
       if (ACTIVE.has(run.status)) throw new HttpError(409, "Lượt này đang chạy.");
-      for (const [bugId, edit] of Object.entries(edits || {})) {
-        const bug = find(run, bugId);
-        if (bug && READY_ACTIONS.has(bug.action) && needsApply(bug)) editEntry(run, bug, edit || {});
-      }
+      const edited = Object.entries(edits || {}).map(([bugId, edit]) => [find(run, bugId), edit || {}])
+        .filter(([bug]) => bug && READY_ACTIONS.has(bug.action) && needsApply(bug));
+      // Checked first: a refused edit leaves the others as they were too.
+      const plan = kit.readPlan(run.workDir);
+      for (const [bug, edit] of edited) { editedText(plan, bug, edit.comment); uploads.resolve(edit.images); }
+      for (const [bug, edit] of edited) editEntry(run, bug, edit);
       const ids = readyToApply(run);
       if (!ids.length) throw new HttpError(400, "Không còn bug nào cần chuyển trạng thái.");
       (async () => {

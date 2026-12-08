@@ -54,6 +54,17 @@ export function compactRunDir(runDir) {
   fs.rmSync(path.join(runDir, "events.jsonl"), { force: true });
 }
 
+// A pasted image as the uploads keep it: named by the hash of its content, with the type it sniffs as.
+// Copies in a work dir, which the agent can write too, are checked with it before they go anywhere.
+export function isStoredImage(file) {
+  const name = path.basename(String(file));
+  if (!IMAGE_NAME.test(name)) return false;
+  let buf;
+  try { buf = fs.readFileSync(file); } catch { return false; }
+  const [hash, ext] = name.split(".");
+  return sniffImage(buf) === ext && crypto.createHash("sha1").update(buf).digest("hex").slice(0, 16) === hash;
+}
+
 // Image type from the first bytes: the browser's Content-Type is not trusted.
 export function sniffImage(buf) {
   if (buf.length >= 8 && buf[0] === 0x89 && buf.toString("latin1", 1, 4) === "PNG") return "png";

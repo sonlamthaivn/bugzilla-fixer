@@ -16,7 +16,7 @@ import { givenName } from "./voice.js";
 import { pythonCommand } from "./command.js";
 import { createPicker } from "./picker.js";
 
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8" };
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const UPLOAD_LIMIT = 15e6;
 const BUSY = "Mình đang tải bug hoặc cập nhật Bugzilla bằng tài khoản này: bạn đợi xong rồi đổi tài khoản nhé.";
@@ -79,9 +79,14 @@ async function readBody(req) {
   try { return JSON.parse(buf.toString("utf8")); } catch { throw new HttpError(400, "JSON không hợp lệ"); }
 }
 
+// A file that goes away or cannot be read half way ends that response, never the server.
+function pipeFile(res, file) {
+  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+}
+
 function sendFile(res, file, type) {
   res.writeHead(200, { "Content-Type": type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
-  fs.createReadStream(file).pipe(res);
+  pipeFile(res, file);
 }
 
 function serveStatic(res, urlPath) {
@@ -91,7 +96,7 @@ function serveStatic(res, urlPath) {
     res.writeHead(404); res.end("Not found"); return;
   }
   res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" });
-  fs.createReadStream(file).pipe(res);
+  pipeFile(res, file);
 }
 
 // Served on loopback: only loopback host names (a rebinding page would carry its own name).
@@ -127,10 +132,12 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
   const settingsView = async () => ({ projectRoots: cfg.projectRoots, settingsFile: cfg.settingsFile, projects: listProjects(cfg, await kit.productMap()) });
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, "http://localhost");
+    let url = null;
     const route = (method, pattern) => (req.method === method ? pattern.exec(url.pathname) : null);
     let m;
     try {
+      // A path no URL parser takes ("//[x" from any page or script) is that request's error only.
+      try { url = new URL(req.url, "http://localhost"); } catch { throw new HttpError(400, "Địa chỉ không hợp lệ."); }
       if (!hostAllowed(req, cfg)) throw new HttpError(403, "Host không hợp lệ.");
       if (!url.pathname.startsWith("/api/")) return serveStatic(res, url.pathname);
       if (req.method !== "GET" && !sameOrigin(req)) throw new HttpError(403, "Chặn yêu cầu đến từ trang web khác.");

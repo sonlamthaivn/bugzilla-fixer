@@ -86,9 +86,11 @@ export function createKit(cfg) {
   for (const name of ["BUGZILLA_URL", "BUGZILLA_LOGIN", "BUGZILLA_PASSWORD", "BUGZILLA_API_KEY"]) delete env[name];
 
   // input: text for the script's stdin (secrets go there, never in argv, which other users can read).
-  function run(args, input = "") {
+  // onSpawn gets the child, so that a cancel can stop it.
+  function run(args, input = "", onSpawn = null) {
     return new Promise((resolve, reject) => {
       const child = spawnCommand(python.cmd, [...python.pre, script, ...args], { env });
+      if (onSpawn) onSpawn(child);
       let stdout = "", stderr = "";
       child.stdout.on("data", d => { stdout += d; });
       child.stderr.on("data", d => { stderr += d; });
@@ -171,21 +173,24 @@ export function createKit(cfg) {
     readPlan,
     writePlan,
 
-    async fetch(link, workDir) {
+    async fetch(link, workDir, { onSpawn = null } = {}) {
       fs.mkdirSync(workDir, { recursive: true });
-      const r = await run(["fetch", ...splitTargets(link), "--out", workDir]);
+      const r = await run(["fetch", ...splitTargets(link), "--out", workDir], "", onSpawn);
       if (r.code !== 0) throw new Error(explainKitError(r.stderr || r.stdout) || `fetch exited with ${r.code}`);
       return { ...readWork(workDir), output: r.stdout };
     },
 
     // Applies plan.json for the given bug ids only; returns the per-bug results of the script's log.
+    // Attachments must be pasted images: in the plan folder's images/ or in the uploads (the script
+    // refuses others; runs.js lets through only the user's own).
     async apply(workDir, ids) {
       if (!ids.length) return [];
       const logs = () => fs.readdirSync(workDir).filter(f => f.startsWith("applied-"))
         .map(name => ({ name, mtime: fs.statSync(path.join(workDir, name)).mtimeMs }));
       const before = new Set(logs().map(l => l.name));
       const started = Date.now();
-      const r = await run(["apply", path.join(workDir, "plan.json"), "--only", ...ids]);
+      const roots = [path.join(workDir, "images"), path.join(cfg.dataDir, "uploads")];
+      const r = await run(["apply", path.join(workDir, "plan.json"), "--only", ...ids, ...roots.flatMap(root => ["--attach-root", root])]);
       // The log is named to the second: a quick second apply in the same folder overwrites the
       // previous name, so a log written during this call also counts.
       const log = logs().filter(l => !before.has(l.name) || l.mtime >= started).sort((a, b) => b.mtime - a.mtime)[0];

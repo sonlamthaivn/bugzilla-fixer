@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { createServer, start as startServer } from "../server/index.js";
 import { setup } from "./helpers.js";
@@ -99,6 +100,23 @@ test("API: other web pages and other host names are refused", async () => {
     });
     assert.equal(rebound, 403);
     assert.equal((await call("/api/overview")).status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test("API: a path no URL parser takes is refused, and the server goes on", async () => {
+  const { server, port, call } = await start();
+  try {
+    const answer = await new Promise((resolve, reject) => {
+      let text = "";
+      const socket = net.connect(port, "127.0.0.1", () => socket.write("GET //[bad HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"));
+      socket.on("data", d => { text += d; });
+      socket.on("end", () => resolve(text));
+      socket.on("error", reject);
+    });
+    assert.match(answer, /^HTTP\/1\.1 400 /);
+    assert.equal((await call("/api/config")).status, 200, "still serving");
   } finally {
     server.close();
   }

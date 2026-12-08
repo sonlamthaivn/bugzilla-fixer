@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createRunManager, firstPrompt, answersPrompt } from "../server/runs.js";
+import { spawn } from "node:child_process";
+import { createRunManager, firstPrompt, answersPrompt, continuePrompt } from "../server/runs.js";
 import { filterDigest } from "../server/kit.js";
 import { projectKey } from "../server/store.js";
 import { dress } from "../server/voice.js";
@@ -20,7 +21,7 @@ test("prompts point the agent at the work dir and forbid applying", () => {
   assert.match(first, /bugzilla-bugfix/);
   assert.match(first, /Work dir: \/w/);
   assert.match(first, /chỉ bug UI/);
-  assert.match(first, /Do not run `bugzilla\.py apply`/);
+  assert.match(first, /Do not run `bugzilla\.py apply`, add "attachments" or commit/);
   assert.match(first, /Other agents may be fixing other bugs in this repo at the same time: .*never git checkout, restore, stash or reset/);
   assert.doesNotMatch(first, /Images|new information/);
   const next = answersPrompt({ workDir: "/w", answers: [{ id: "101", summary: "A", text: " Giữ avatar " }] });
@@ -31,6 +32,11 @@ test("prompts point the agent at the work dir and forbid applying", () => {
   assert.match(rich, /new information since .*: 102\./);
   const pictures = answersPrompt({ workDir: "/w", answers: [{ id: "1", summary: "S", text: "", images: ["/w/images/b.jpg"] }] });
   assert.match(pictures, /- Bug 1 \(S\): see the images \[images, look at them: \/w\/images\/b\.jpg\]/);
+  // A new engine taking over gets the pictures too: the first request's and the answers'.
+  const handover = continuePrompt({ mode: "new", skillDir: "/s", workDir: "/w", request: "chỉ bug UI", requestImages: ["/w/images/a.png"],
+    previous: "claude", reason: "x", answers: [{ id: "101", text: "(see the images)", images: ["/w/images/c.png"] }] });
+  assert.match(handover, /- Bug 101: \(see the images\) \[images, look at them: \/w\/images\/c\.png\]/);
+  assert.match(handover, /chỉ bug UI\.\n- Images from the user with that request, look at them: \/w\/images\/a\.png/);
 });
 
 test("digest filter drops the sections of held bugs and keeps the rest", () => {
@@ -154,6 +160,111 @@ test("manual mode: the run stops, the user applies one bug or all of them, with 
   assert.equal(stateOf(manager, run.id, "102"), "needinfo", "a NeedInfo put off can still be sent");
   manager.release(projectKey(manager.get(run.id).project.path), "102");
   assert.equal(stateOf(manager, run.id, "102"), "released", "…or released, even after being put off");
+});
+
+test("only the images the user gave a bug leave the machine: what the agent lists in plan.json is dropped and logged", async () => {
+  const { cfg, kit, engines, calls, flags, tmp, world } = setup();
+  const secret = path.join(tmp, "secret.txt");
+  fs.writeFileSync(secret, "password=hunter2");
+  flags.attach = secret;
+  world["104"] = { status: "CONFIRMED", resolution: "", others: 1 };
+  const manager = createRunManager({ cfg, kit, engines });
+
+  // Auto mode: 103 and 104 go out at once, without the agent's file.
+  const auto = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => manager.get(auto.id).status === "waiting", "waiting");
+  assert.deepEqual(calls.apply, [["103", "104"]]);
+  for (const id of ["103", "104"]) assert.equal(calls.plans[0].plan.bugs[id].attachments, undefined, id);
+  assert.equal(planOf(manager.get(auto.id)).bugs["103"].attachments, undefined, "plan.json no longer lists it");
+  assert.ok(manager.get(auto.id).log.some(e => e.kind === "tool-error" && e.text.includes(secret)), "the log says what was dropped");
+
+  // Manual mode (a project of its own, so no hold shifts the decisions): the user's image goes, even
+  // over a file planted under its name in the work dir.
+  const other = setup();
+  other.flags.attach = secret;
+  other.world["104"] = { status: "CONFIRMED", resolution: "", others: 1 };
+  const second = createRunManager({ cfg: other.cfg, kit: other.kit, engines: other.engines });
+  const manual = await second.create({ link: "101", project: "Game", autoApply: false });
+  await waitFor(() => second.get(manual.id).status === "waiting", "waiting");
+  const image = second.uploads.save(PNG).name;
+  const planted = path.join(manual.workDir, "images", image);
+  fs.mkdirSync(path.dirname(planted), { recursive: true });
+  fs.writeFileSync(planted, Buffer.concat([PNG, fs.readFileSync(secret)]));
+  await second.applyBug(manual.id, "103", { comment: "Đã sửa: nút to hơn.", images: [image] });
+  assert.deepEqual(other.calls.plans.at(-1).plan.bugs["103"].attachments, [planted]);
+  assert.deepEqual(fs.readFileSync(planted), PNG, "the planted file was replaced by the user's image");
+  // Apply all: 104 has no edit, so it goes without the agent's file.
+  await second.apply(manual.id, {});
+  await waitFor(() => other.calls.apply.length === 2, "104 applied");
+  assert.deepEqual(other.calls.apply.at(-1), ["104"]);
+  assert.equal(other.calls.plans.at(-1).plan.bugs["104"].attachments, undefined);
+});
+
+test("an answer or an edit refused for one bug changes no other bug", async () => {
+  const { cfg, kit, engines, calls, world } = setup();
+  world["104"] = { status: "CONFIRMED", resolution: "", others: 1 };
+  const manager = createRunManager({ cfg, kit, engines });
+  const run = await manager.create({ link: "101", project: "Game", autoApply: false });
+  await waitFor(() => manager.get(run.id).status === "waiting", "waiting");
+  await assert.rejects(manager.answer(run.id, { 101: { mode: "answer", text: "Giữ avatar" }, 102: { mode: "tester", comment: " " } }),
+    error => error.status === 400 && /102 cần nội dung hỏi tester/.test(error.message));
+  assert.equal(manager.get(run.id).bugs.find(b => b.id === "101").handled, null, "101's answer is not lost");
+  assert.equal(stateOf(manager, run.id, "101"), "question");
+  const before = planOf(manager.get(run.id)).bugs["103"].comment;
+  await assert.rejects(manager.apply(run.id, { edits: { 103: { comment: "Đã sửa: A." }, 104: { comment: " " } } }), /104 cần comment/);
+  assert.equal(planOf(manager.get(run.id)).bugs["103"].comment, before, "103's edit waits with the others");
+  assert.deepEqual(calls.apply, []);
+  await manager.answer(run.id, { 101: { mode: "answer", text: "Giữ avatar" }, 102: { mode: "skip" } });
+  await waitFor(() => manager.get(run.id).status === "review", "review");
+  assert.equal(manager.get(run.id).bugs.find(b => b.id === "101").action, "fixed");
+});
+
+test("two NeedInfo sends at once each go out with their own comment and images", async () => {
+  const { cfg, kit, engines, calls } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  const run = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => manager.get(run.id).status === "waiting", "waiting");
+  const key = projectKey(manager.get(run.id).project.path);
+  const image = manager.uploads.save(PNG).name;
+  await Promise.all([
+    manager.sendNeedinfo(key, "102", { comment: "Cần thêm thông tin: máy nào?", images: [image] }),
+    manager.sendNeedinfo(key, "102", { comment: "Cần thêm thông tin: bản nào?" }),
+  ]);
+  const sends = calls.plans.slice(-2).map(p => p.plan.bugs["102"]);
+  assert.deepEqual(sends.map(e => e.comment), ["Cần thêm thông tin: máy nào?", "Cần thêm thông tin: bản nào?"]);
+  assert.deepEqual(sends.map(e => (e.attachments || []).length), [1, 0]);
+});
+
+test("a project path typed with a trailing slash is the same project; a file is no project", async () => {
+  const { cfg, kit, engines, repo, tmp } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  const a = await manager.create({ link: "101", project: repo + path.sep });
+  assert.equal(a.project.path, repo);
+  await waitFor(settled(manager, a.id), "first run");
+  const b = await manager.create({ link: "101", project: path.join(repo, "..", path.basename(repo)) });
+  await waitFor(settled(manager, b.id), "second run");
+  assert.equal(manager.overview().projects.length, 1);
+  assert.equal((await manager.project(manager.overview().projects[0].key)).runs.length, 2);
+  fs.writeFileSync(path.join(tmp, "notes.txt"), "x");
+  await assert.rejects(manager.create({ link: "101", project: path.join(tmp, "notes.txt") }), /Không tìm thấy dự án/);
+});
+
+test("cancelling while the bugs are fetched stops the script; Bugzilla counts as in use until it has exited", async () => {
+  const { cfg, kit, engines } = setup();
+  let child = null;
+  const slow = { ...kit, fetch: (link, workDir, { onSpawn } = {}) => new Promise((resolve, reject) => {
+    child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+    onSpawn(child);
+    child.on("exit", (code, signal) => reject(new Error(`fetch exited with ${code ?? signal}`)));
+  }) };
+  const manager = createRunManager({ cfg, kit: slow, engines });
+  const run = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => child, "fetch started");
+  manager.cancel(run.id);
+  assert.equal(manager.get(run.id).status, "cancelled");
+  await waitFor(() => child.exitCode !== null || child.signalCode !== null, "script stopped", 4000);
+  await waitFor(() => !manager.bugzillaBusy(), "account free");
+  assert.equal(manager.get(run.id).status, "cancelled", "the failed fetch changes the cancelled run no more");
 });
 
 test("a NeedInfo bug stays with the user in later runs of the project until new information arrives", async () => {
@@ -549,9 +660,10 @@ test("runs survive a restart; an interrupted active run is marked so; old finish
   await waitFor(() => first.get(run.id).status === "waiting", "waiting");
   const file = path.join(cfg.dataDir, "runs", run.id, "run.json");
   const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...saved, status: "fixing" }));
+  fs.writeFileSync(file, JSON.stringify({ ...saved, status: "fixing", turns: [...saved.turns, { ...saved.turns[0], outcome: "running" }] }));
   const second = createRunManager({ cfg, kit, engines });
   assert.equal(second.get(run.id).status, "interrupted");
+  assert.equal(second.get(run.id).turns.at(-1).outcome, "interrupted", "no turn shows as still running");
   assert.equal(second.list()[0].id, run.id);
 
   fs.writeFileSync(file, JSON.stringify({ ...saved, status: "done", updatedAt: Date.now() - 8 * 86400000 }));
