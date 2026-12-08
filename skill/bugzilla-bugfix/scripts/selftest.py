@@ -57,15 +57,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    # Bugzilla 5.0's error pages for a refused login (the invalid one in the 4.x table layout).
+    INVALID = ('<title>Invalid Login Or Password</title><table><tr><td id="error_msg" class="throw_error">'
+               "The login or password you entered is not valid.%s</td></tr></table>")
+    WARNING = (" If you do not enter the correct password after 2 more attempt(s), you will be locked out of"
+               " this account for 30 minutes. To avoid being locked out, you can reset your password.")
+    LOCKED = ('<title>Account Locked</title><div id="error_msg" class="throw_error">Your IP (127.0.0.1) has been'
+              " locked out of this account until 2026-12-08 16:05:12 ICT, as you have exceeded the maximum number"
+              " of login attempts.</div>")
+    DISABLED = ('<title>Account Disabled</title><div id="error_msg" class="throw_error">Left the company &amp; the'
+                " team. <hr> If you believe your account should be restored, please send email to"
+                " admin@example.com explaining why.</div>")
+
     def web_login(self, method):
-        """index.cgi: the login form (a token and a request cookie), then the logged-in cookie for ME/pw."""
+        """index.cgi: the login form (a token and a request cookie), then the logged-in cookie for ME/pw, or the
+        error page: locked@ and gone@ are locked and disabled accounts, the password "almost" gets the warning."""
         if method == "GET":
             body = b'<form><input type="hidden" name="Bugzilla_login_token" value="tok"></form>'
             cookie = "Bugzilla_login_request_cookie=r1; Path=/"
         else:
             form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
-            good = (form.get("Bugzilla_login"), form.get("Bugzilla_password"), form.get("Bugzilla_login_token")) == ([ME], ["pw"], ["tok"])
-            body, cookie = b"<html>welcome</html>", "Bugzilla_logincookie=c1; Path=/" if good else None
+            who, password = form.get("Bugzilla_login", [""])[0], form.get("Bugzilla_password", [""])[0]
+            good = (who, password, form.get("Bugzilla_login_token")) == (ME, "pw", ["tok"])
+            page = (self.LOCKED if who.startswith("locked@") else self.DISABLED if who.startswith("gone@")
+                    else self.INVALID % (self.WARNING if password == "almost" else ""))
+            body, cookie = ("<html>welcome</html>" if good else page).encode(), "Bugzilla_logincookie=c1; Path=/" if good else None
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         if cookie:
@@ -318,7 +334,15 @@ def main():
 
         saved = bz.load_config()
         code, out = login(base, login=ME, password="wrong")
-        assert (code, out["ok"], out["reason"]) == (1, False, "password"), out
+        assert (code, out["ok"], out["reason"], out["remaining"]) == (1, False, "password", None), out
+        code, out = login(base, login="nobody@example.com", password="pw")
+        assert (code, out["reason"]) == (1, "password"), "a login Bugzilla does not know reads as a wrong password"
+        code, out = login(base, login=ME, password="almost")
+        assert (out["reason"], out["remaining"], out["minutes"]) == ("password", 2, 30), out
+        code, out = login(base, login="locked@example.com", password="pw")
+        assert (out["reason"], out["until"]) == ("locked", "2026-12-08 16:05:12 ICT"), out
+        code, out = login(base, login="gone@example.com", password="pw")
+        assert (out["reason"], out["detail"]) == ("disabled", "Left the company & the team."), out
         code, out = login(base, login=ME, password="pw", api_key="nope")
         assert (code, out["reason"]) == (1, "api_key"), out
         code, out = login(base + "/missing", login=ME, password="pw")

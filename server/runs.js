@@ -946,7 +946,7 @@ export function createRunManager({ cfg, kit, engines }) {
       const account = kit.account();
       if (!account) throw new HttpError(401, "Bạn chưa đăng nhập Bugzilla.");
       const foreign = splitTargets(link).map(baseOf).find(base => base && !kit.account(base));
-      if (foreign) throw new HttpError(400, `Link này thuộc Bugzilla ${foreign}, còn bạn đang đăng nhập ${account.server}: bạn đăng nhập server đó trước nhé.`);
+      if (foreign) throw new HttpError(400, `Link này thuộc Bugzilla ${foreign}, còn mình làm việc với Bugzilla ${account.server}: bạn dán link bug trên ${account.server} nhé.`);
       let project = null;
       if (String(input.project || "").trim()) {
         project = resolveProject(input.project, listProjects(cfg, await kit.productMap()));

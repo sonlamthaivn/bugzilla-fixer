@@ -701,41 +701,35 @@ async function submitNewRun(form) {
 
 // ---- Bugzilla account: each person signs in with their own; the script keeps it on this machine ----
 
-// Links to bugs or bug lists typed where the Bugzilla address goes: the login page takes the address
-// from them and keeps them for the new-run form. Pasted lines may come joined by spaces, or by nothing.
-const bugLinks = text => String(text || "").split(/\s+|(?=https?:\/\/)/i)
-  .filter(s => /^https?:\/\/\S+\/(show_bug|buglist)\.cgi\?/i.test(s));
-// The Bugzilla address of a link, read as the server reads it (baseOf in server/kit.js).
-function serverOf(link) {
-  const m = /^(https?:\/\/[^/?#\s]+)([^?#\s]*)/i.exec(String(link || "").trim());
-  if (!m) return "";
-  const at = m[2].search(/\/(show_bug|buglist|attachment|query|index)\.cgi|\/rest(\.cgi)?\//i);
-  return m[1] + (at >= 0 ? m[2].slice(0, at) : m[2]).replace(/\/+$/, "");
-}
-
+// The login page asks only for a login and a password: the Bugzilla is the one of the config
+// (bugzillaUrl). Links are pasted in the new-run form, once signed in.
 function renderLogin() {
-  // A new-run form sent while signed out waits for the sign-in, on the server of its links.
-  const pending = String((pendingPrefill && pendingPrefill.link) || "").trim();
-  const waiting = bugLinks(pending);
-  const server = serverOf(waiting[0]) || config.bugzillaServer || "";
+  const server = config.bugzillaServer || "";
+  // A new-run form sent while signed out (in another tab, say) comes back after signing in.
+  const waiting = Boolean(pendingPrefill && String(pendingPrefill.link || "").trim());
   paint(`
     <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Đăng nhập Bugzilla</h1>
       <div class="tag">Chào bạn! Mình là Trợ Lý Fix Bug.</div>
-      <p class="muted">Mình đọc bug và cập nhật trạng thái bằng chính tài khoản Bugzilla của bạn, nên bạn đăng nhập một lần trước nhé.</p></div></div></div>
-    <form id="login" class="panel login-form">
-      ${pending ? `<p class="waiting">Đăng nhập xong, mình mở lại form <b>Sửa bug mới</b> với link bạn vừa dán${waiting.length ? `: <code>${esc(waiting[0])}</code>${waiting.length > 1 ? ` và ${waiting.length - 1} link khác` : ""}` : ""}.</p>` : ""}
-      <label class="field"><span class="label">Địa chỉ Bugzilla</span>
-        <input type="text" name="server" required value="${esc(server)}" placeholder="http://bugzilla.example.com" autocomplete="url" spellcheck="false">
-        <small>Dán luôn link bug cần sửa cũng được: mình lấy địa chỉ từ link, đăng nhập xong thì mở form Sửa bug mới với link đó.</small></label>
+      <p class="muted">Mình đọc bug và cập nhật trạng thái bằng chính tài khoản Bugzilla của bạn${server ? ` ở <code>${esc(server.replace(/^https?:\/\//, ""))}</code>` : ""}, nên bạn đăng nhập một lần trước nhé.</p></div></div></div>
+    ${server ? `<form id="login" class="panel login-form">
+      ${waiting ? `<p class="waiting">Đăng nhập lại xong, mình mở lại form <b>Sửa bug mới</b> như lúc nãy.</p>` : ""}
       <label class="field"><span class="label">Tài khoản</span>
         <input type="text" name="login" required autocomplete="username" spellcheck="false" placeholder="Email đăng nhập Bugzilla"></label>
       <label class="field"><span class="label">Mật khẩu</span>
-        <input type="password" name="password" required autocomplete="current-password"></label>
+        <input type="password" name="password" required autocomplete="current-password">
+        <small class="caps" hidden>Caps Lock đang bật.</small></label>
       <div class="actions"><button class="button cta" type="submit">▶ Đăng nhập</button></div>
       <p id="form-error" class="error-box"></p>
       <p class="muted small-print">Mật khẩu chỉ lưu trên máy bạn, trong <code>~/.config/bugzilla-kit/config.json</code> (chỉ tài khoản máy của bạn đọc được), và chỉ được gửi tới Bugzilla.</p>
-    </form>`);
-  main.querySelector(server ? "input[name=login]" : "input[name=server]").focus();
+    </form>` : `<div class="panel error-box">Chưa có địa chỉ Bugzilla: bạn đặt <code>"bugzillaUrl"</code> trong <code>config.json</code> rồi khởi động lại trợ lý nhé.</div>`}`);
+  const password = main.querySelector("form#login input[name=password]");
+  if (!password) return;
+  // A wrong password typed with Caps Lock on counts towards Bugzilla's lockout too.
+  const caps = main.querySelector("form#login .caps");
+  const watch = event => { if (event.getModifierState) caps.hidden = !event.getModifierState("CapsLock"); };
+  password.addEventListener("keydown", watch);
+  password.addEventListener("keyup", watch);
+  main.querySelector("form#login input[name=login]").focus();
 }
 
 async function submitLogin(form) {
@@ -745,35 +739,31 @@ async function submitLogin(form) {
   error.textContent = "";
   button.disabled = true;
   button.classList.add("busy");
-  const entered = String(data.get("server") || "").trim();
-  const links = bugLinks(entered);
   try {
-    const r = await api("/account/login", { method: "POST", body: {
-      server: links[0] || entered, login: data.get("login"), password: data.get("password"),
-    } });
+    const r = await api("/account/login", { method: "POST", body: { login: data.get("login"), password: data.get("password") } });
     config.account = account = r.account;
-    config.bugzillaServer = account.server;
     renderAccount();
     toast(`Chào ${who()}! Bạn đã đăng nhập Bugzilla.`, "ok");
-    if (links.length) pendingPrefill = { ...(pendingPrefill || {}), link: links.join("\n") };
-    const waiting = Boolean(pendingPrefill && pendingPrefill.link);
-    // First time on this machine: the game folders first; links pasted wait for the new-run form.
-    // Otherwise the new-run form with those links, or the page asked for before signing in.
+    // First time on this machine: the game folders next. A form sent while signed out comes back;
+    // otherwise the page asked for before signing in.
     if (!config.projectRoots.length && !localProjects.length) {
-      if (waiting) toast("Chọn thư mục game xong thì bấm ▶ Sửa bug thôi: link bạn dán đã có sẵn trong form.");
       if (location.hash !== "#/settings") location.hash = "#/settings"; else route();
-    } else if (waiting) navigateNew(pendingPrefill);
+    } else if (pendingPrefill) navigateNew(pendingPrefill);
     else route();
   } catch (e) {
     if (!form.isConnected) return;
     error.textContent = e.message;
     button.disabled = false;
     button.classList.remove("busy");
+    // Ready to type the password again (Bugzilla does not say which of the two was wrong).
+    form.password.focus();
+    form.password.select();
   }
 }
 
 // The top bar: the account in use (or what is missing), and the way out.
 const logoutButton = document.getElementById("logout");
+const newButton = document.getElementById("new-btn"); // links are pasted once signed in
 function renderAccount() {
   const status = document.getElementById("skill-status");
   status.className = !config.skillFound ? "bad" : account ? "ok" : "";
@@ -781,6 +771,7 @@ function renderAccount() {
   status.firstElementChild.textContent = !config.skillFound ? `Không thấy skill tại ${config.skillDir}`
     : account ? `${account.name || account.login} · ${account.server.replace(/^https?:\/\//, "")}` : "Chưa đăng nhập Bugzilla";
   logoutButton.hidden = !account;
+  newButton.hidden = !account;
 }
 
 function logout(button) {

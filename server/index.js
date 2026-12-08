@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { ROOT, expandHome, loadConfig, saveSettings } from "./config.js";
-import { baseOf, createKit } from "./kit.js";
+import { createKit } from "./kit.js";
 import { createEngines, engineAvailable, engineType } from "./engines.js";
 import { createRunManager, HttpError } from "./runs.js";
 import { listProjects } from "./projects.js";
@@ -20,13 +20,18 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const UPLOAD_LIMIT = 15e6;
 const BUSY = "Mình đang tải bug hoặc cập nhật Bugzilla bằng tài khoản này: bạn đợi xong rồi đổi tài khoản nhé.";
-// The script's reasons for refusing a login, in the UI's words.
+// The script's reasons for refusing a login, in the UI's words. Bugzilla does not say whether the login
+// or the password was wrong (so as not to give accounts away), so neither can we.
 const LOGIN_ERRORS = {
-  input: () => "Địa chỉ Bugzilla hoặc thông tin đăng nhập chưa đúng dạng.",
-  server: (message, server) => `Không kết nối được tới Bugzilla ở ${baseOf(server) || server}: ${message}`,
-  password: () => "Sai tài khoản hoặc mật khẩu Bugzilla.",
-  api_key: message => `API key không dùng được (${message}). Bạn kiểm tra lại, hoặc để trống ô API key.`,
+  input: () => "Tài khoản hoặc mật khẩu chưa đúng dạng.",
+  server: (error, server) => `Không kết nối được tới Bugzilla ở ${server}: ${error.message}`,
+  password: error => "Sai tài khoản hoặc mật khẩu Bugzilla." + (error.remaining == null ? ""
+    : ` Còn ${error.remaining} lần thử: sai tiếp thì Bugzilla khoá đăng nhập tài khoản này ${error.minutes || 30} phút.`),
+  locked: error => `Bugzilla đang tạm khoá đăng nhập tài khoản này vì nhập sai mật khẩu nhiều lần${error.until ? `, tới ${error.until}` : ""}. Bạn đợi rồi thử lại, hoặc đặt lại mật khẩu trên trang Bugzilla nhé.`,
+  disabled: error => `Tài khoản Bugzilla này đã bị vô hiệu hoá${error.detail ? ` (${error.detail})` : ""}: bạn liên hệ người quản trị Bugzilla nhé.`,
+  api_key: error => `API key không dùng được (${error.message}).`,
 };
+const NO_SERVER = 'Chưa có địa chỉ Bugzilla: bạn đặt "bugzillaUrl" trong config.json rồi khởi động lại trợ lý nhé.';
 
 const PICK_TITLES = { roots: "Chọn thư mục chứa các repo game", project: "Chọn thư mục repo game của dự án" };
 
@@ -136,17 +141,18 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
           engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, cleanup: cfg.cleanup,
           engineInfo: Object.fromEntries(Object.entries(cfg.engines).map(([name, e]) => [name, { available: engineAvailable(e), type: engineType(name, e), model: e.model || "", effort: e.effort || "" }])),
           model: (cfg.engines[cfg.engine] || {}).model || "", effort: (cfg.engines[cfg.engine] || {}).effort || "",
-          account: accountView(kit.account()), bugzillaServer: kit.defaultServer(), platform: process.platform,
+          account: accountView(kit.account()), bugzillaServer: kit.server(), platform: process.platform,
         });
       }
-      if (route("GET", /^\/api\/account$/)) return send(res, 200, { account: accountView(kit.account()), server: kit.defaultServer() });
+      if (route("GET", /^\/api\/account$/)) return send(res, 200, { account: accountView(kit.account()), server: kit.server() });
       if (route("POST", /^\/api\/account\/login$/)) {
+        // Always the Bugzilla of the config (bugzillaUrl): the login page asks only for a login and a password.
         const body = await readBody(req);
-        const server = String(body.server || "").trim();
         const login = String(body.login || "").trim();
         const password = String(body.password || "");
-        if (!server || !login || !password) throw new HttpError(400, "Bạn nhập đủ địa chỉ Bugzilla, tài khoản và mật khẩu nhé.");
-        if (!baseOf(server)) throw new HttpError(400, "Địa chỉ Bugzilla cần bắt đầu bằng http:// hoặc https://.");
+        if (!login || !password) throw new HttpError(400, "Bạn nhập đủ tài khoản và mật khẩu nhé.");
+        const server = kit.server();
+        if (!server) throw new HttpError(400, NO_SERVER);
         if (manager.bugzillaBusy()) throw new HttpError(409, BUSY);
         let account;
         try {
@@ -154,13 +160,13 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
         } catch (error) {
           if (error.code === "ENOENT") throw new HttpError(500, `Không chạy được Python (${pythonCommand(cfg.python).label}): bạn cài Python 3 rồi thử lại nhé.`);
           const explain = LOGIN_ERRORS[error.reason] || LOGIN_ERRORS.server;
-          throw new HttpError(error.reason === "server" || !error.reason ? 502 : 400, explain(error.message, server));
+          throw new HttpError(error.reason === "server" || !error.reason ? 502 : 400, explain(error, server));
         }
         return send(res, 200, { account: accountView(account) });
       }
       if (route("POST", /^\/api\/account\/logout$/)) {
         if (manager.bugzillaBusy()) throw new HttpError(409, BUSY);
-        await kit.logout();
+        await kit.logout(kit.server());
         return send(res, 200, { account: null });
       }
       if (route("GET", /^\/api\/projects$/)) return send(res, 200, listProjects(cfg, await kit.productMap()));

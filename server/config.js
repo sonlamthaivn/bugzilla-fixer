@@ -40,6 +40,8 @@ function defaults() {
   return {
     host: "127.0.0.1",
     port: 4870,
+    // The company's Bugzilla: the login page signs in here and asks only for a login and a password.
+    bugzillaUrl: "http://bugzilla.hayhay.one:8888",
     dataDir: path.join(ROOT, "data"),
     // Folders holding the game repos: each git folder one level down (and the folder itself, if it is
     // one) is offered as a project. The settings page edits this list.

@@ -78,14 +78,19 @@ Lượt chạy, ảnh và cài đặt nằm trong `data/` và `config.json` củ
 
 ## Đăng nhập Bugzilla
 
-Mỗi người dùng tài khoản Bugzilla của mình. Lần đầu mở giao diện, bạn nhập:
+Mỗi người dùng tài khoản Bugzilla của mình, trên Bugzilla của công ty (`http://bugzilla.hayhay.one:8888`). Lần đầu mở giao diện, bạn chỉ nhập **Tài khoản** và **Mật khẩu**, như khi đăng nhập trang Bugzilla. Đăng nhập xong mới có nút **+ Sửa bug mới** để dán link bug. Nút **Đập bug** thì chơi được ngay, chưa cần đăng nhập.
 
-- **Địa chỉ Bugzilla**: ví dụ `http://bugzilla.example.com`;
-- **Tài khoản** và **Mật khẩu**: như khi đăng nhập trang Bugzilla.
+Mình kiểm tra tài khoản với Bugzilla rồi mới lưu. Đăng nhập không được thì mình báo lý do:
 
-Chưa đăng nhập mà đã có link bug cần sửa thì cứ dán link đó vào ô **Địa chỉ Bugzilla**: mình lấy địa chỉ server từ link, đăng nhập xong thì mở form **Sửa bug mới** với link đó. Lần đầu dùng thì mình đưa bạn qua trang **Cài đặt** để chọn thư mục game trước; link vẫn chờ sẵn trong form. Nếu bạn đã đăng xuất ở tab khác mà vẫn bấm **Bắt đầu sửa bug**, mình đưa bạn về trang đăng nhập (điền sẵn địa chỉ của link), đăng nhập xong thì trả lại form như cũ.
+- **Sai tài khoản hoặc mật khẩu Bugzilla.** Bugzilla cố ý không nói sai cái nào, nên bạn xem lại cả hai. Mình chọn sẵn ô mật khẩu để bạn gõ lại; ô đó báo **Caps Lock đang bật** nếu bạn lỡ bật.
+- **Còn N lần thử: sai tiếp thì Bugzilla khoá đăng nhập tài khoản này M phút.** Nếu không chắc mật khẩu, bạn đặt lại mật khẩu trên trang Bugzilla rồi hãy thử tiếp.
+- **Bugzilla đang tạm khoá đăng nhập tài khoản này…, tới …** Bạn đợi tới giờ đó, hoặc đặt lại mật khẩu trên trang Bugzilla.
+- **Tài khoản Bugzilla này đã bị vô hiệu hoá (lý do).** Bạn liên hệ người quản trị Bugzilla.
+- **Không kết nối được tới Bugzilla ở …** Bạn kiểm tra mạng (hoặc VPN), thử mở trang Bugzilla trong trình duyệt.
 
-Mình kiểm tra tài khoản với Bugzilla rồi mới lưu. Góc trên hiện tên bạn và server đang dùng; nút **Đăng xuất** xoá tài khoản khỏi máy (địa chỉ server được giữ để lần sau khỏi gõ lại). Khi mình đang tải bug hoặc cập nhật Bugzilla thì chưa đăng xuất được. Đổi mật khẩu Bugzilla thì bạn đăng xuất rồi đăng nhập lại.
+Nếu bạn đã đăng xuất ở tab khác mà vẫn bấm **Bắt đầu sửa bug**, mình đưa bạn về trang đăng nhập; đăng nhập xong thì trả lại form như cũ.
+
+Góc trên hiện tên bạn và server đang dùng; nút **Đăng xuất** xoá tài khoản khỏi máy. Khi mình đang tải bug hoặc cập nhật Bugzilla thì chưa đăng xuất được. Đổi mật khẩu Bugzilla thì bạn đăng xuất rồi đăng nhập lại. Dùng Bugzilla khác thì đặt `bugzillaUrl` trong `config.json` (xem *Tuỳ chỉnh*).
 
 ## Cách dùng
 
@@ -187,6 +192,7 @@ Trong lúc agent làm việc (lượt đang tải bug, sửa hoặc cập nhật
 
 Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa lên git). Muốn đổi thêm cổng, model, effort, chế độ quyền của agent, giới hạn chi phí mỗi vòng (`maxBudgetUsd`), v.v. thì sửa `config.json`, lấy `config.example.json` làm mẫu, rồi khởi động lại.
 
+- `bugzillaUrl` (mặc định `http://bugzilla.hayhay.one:8888`): Bugzilla mà trợ lý đăng nhập và nhận link bug. Đổi xong thì khởi động lại; trang đăng nhập hiện ra cho server mới (tài khoản được lưu riêng theo từng server).
 - `permissionMode: "auto"` (mặc định): lệnh trong danh sách cho phép chạy ngay, lệnh khác do bộ phân loại an toàn của Claude Code quyết định. Nếu agent hay bị từ chối lệnh cần thiết, thêm lệnh đó vào `allowedTools` hoặc đổi sang `acceptEdits`.
 - **Codex**: chạy `codex exec --json` với sandbox `workspace-write` (sửa được repo game và thư mục làm việc của lượt, không có mạng). Đổi bằng `engines.codex.sandbox`. Codex chỉ báo số token, không báo chi phí USD.
 - **Antigravity**: chạy `agy -p` ở chế độ `auto` (`engines.antigravity.mode`, cũng là mặc định của agy): agy tự duyệt việc sửa file và các lệnh an toàn, còn lệnh sắp ra khỏi sandbox của agy thì một agent khác soát xét trước, giống `permissionMode: "auto"` của Claude. Lệnh khớp allow rule chạy ngay, không qua soát xét: đó là các mục `Bash(...)` trong `allowedTools` đổi thành `command(...)`, cộng với `engines.antigravity.allow`. Lệnh nào agy vẫn đòi duyệt thì khi chạy ngầm sẽ bị từ chối và **cả lượt dừng**: lượt báo "bị chặn lệnh" kèm nguyên văn lệnh đó. Nếu tin lệnh ấy, thêm rule vào `engines.antigravity.allow`, ví dụ `"allow": ["command(npm run build)"]` (cộng thêm vào danh sách mặc định, không thay nó), rồi bấm **Làm tiếp**. Muốn chặt hơn thì đặt `mode: "accept-edits"`: chỉ lệnh khớp allow rule mới chạy, và mọi lệnh trong chuỗi (`a && b | c`) đều phải khớp.

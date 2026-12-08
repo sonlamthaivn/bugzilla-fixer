@@ -24,6 +24,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from html import unescape as html_unescape
 
 CONFIG_PATH = os.path.expanduser(os.environ.get("BUGZILLA_KIT_CONFIG", "~/.config/bugzilla-kit/config.json"))
 CACHE_ROOT = os.path.expanduser(os.environ.get("BUGZILLA_KIT_CACHE", "~/.cache/bugzilla-kit"))
@@ -54,6 +55,36 @@ class BugzillaError(Exception):
     def __init__(self, message, code=None):
         super().__init__(message)
         self.code = code  # Bugzilla's error code when the server gave one (300 bad login, 306 bad API key…)
+
+
+class LoginRefused(BugzillaError):
+    """Bugzilla's login form said no. reason: "password" (a wrong login or password: Bugzilla does not say
+    which, so as not to give accounts away; remaining = tries left before a lockout of `minutes`, when it
+    warns), "locked" (too many failures; until = when it opens again) or "disabled" (by an admin; detail =
+    their reason)."""
+    def __init__(self, message, reason, detail="", remaining=None, minutes=None, until=""):
+        super().__init__(message, 300)
+        self.reason, self.detail, self.remaining, self.minutes, self.until = reason, detail, remaining, minutes, until
+
+
+def login_refused(base, page):
+    """Why a web login failed, read from Bugzilla's error page (#error_msg in the 4.x and 5.x templates)."""
+    title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
+    title = html_unescape(title.group(1)).strip().lower() if title else ""
+    found = re.search(r'id="error_msg"[^>]*>(.*?)</(?:td|div)>', page, re.S | re.I)
+    text = " ".join(html_unescape(re.sub(r"<[^>]+>", " ", found.group(1) if found else "")).split())
+    if "disabled" in title or "account should be restored" in text:
+        why = text.split("If you believe your account should be restored")[0].strip()
+        return LoginRefused("The account is disabled on %s: %s" % (base, why or text), "disabled", why)
+    if "locked" in title or "has been locked out" in text:
+        until = re.search(r"locked out of this account until (.+?), as you", text)
+        until = until.group(1) if until else ""
+        return LoginRefused("Bugzilla locked this login on %s%s (too many failed logins)." % (base, " until " + until if until else ""),
+                            "locked", text, until=until)
+    left = re.search(r"after (\d+) more attempt", text)
+    minutes = re.search(r"locked out of this account for (\d+) minutes", text)
+    return LoginRefused("Web login failed for %s (check login/password)." % base, "password", text,
+                        int(left.group(1)) if left else None, int(minutes.group(1)) if minutes else None)
 
 
 # ---------------------------------------------------------------- config
@@ -173,11 +204,11 @@ class Server:
                     break
             form = urllib.parse.urlencode({"Bugzilla_login": self.login, "Bugzilla_password": self.password,
                                            "Bugzilla_login_token": token, "GoAheadAndLogIn": "Log in"}).encode()
-            opener.open(self.base + "/index.cgi", data=form, timeout=60).read()
+            page = opener.open(self.base + "/index.cgi", data=form, timeout=60).read().decode("utf-8", "replace")
         except (urllib.error.URLError, OSError) as e:
             raise BugzillaError("Web login to %s: %s" % (self.base, getattr(e, "reason", e)))
         if not any(c.name == "Bugzilla_logincookie" for c in jar):
-            raise BugzillaError("Web login failed for %s (check login/password)." % self.base, 300)
+            raise login_refused(self.base, page)
         self._opener = opener
         return opener
 
@@ -841,9 +872,10 @@ def cmd_login(args):
     """Checks an account and saves it for the server, which becomes the default. The secrets come as JSON
     on stdin ({"login", "password", "api_key"}), never in argv, where other users of the machine can read
     them. Prints JSON: {"ok": true, "server", "login", "name", "api_key"} or {"ok": false, "reason",
-    "message"} (reason: input, server, password, api_key) and exits 1."""
-    def fail(reason, message):
-        print(json.dumps({"ok": False, "reason": reason, "message": str(message)}))
+    "message", ...} and exits 1. reason: input, server, api_key, or the login form's answer (LoginRefused):
+    password (+ remaining, minutes), locked (+ until) or disabled (+ detail)."""
+    def fail(reason, message, **more):
+        print(json.dumps({"ok": False, "reason": reason, "message": str(message), **more}))
         sys.exit(1)
 
     base = base_of(args.server)
@@ -866,8 +898,10 @@ def cmd_login(args):
         fail("server", e)
     try:
         server.web()
+    except LoginRefused as e:
+        fail(e.reason, e, detail=e.detail, remaining=e.remaining, minutes=e.minutes, until=e.until)
     except BugzillaError as e:
-        fail("password" if e.code == 300 else "server", e)
+        fail("server", e)
     name, real = login, ""
     try:
         users = server.rest("GET", "user", {"names": login}).get("users") or []

@@ -39,9 +39,11 @@ export function baseOf(link) {
 export function explainKitError(text) {
   const t = String(text || "").trim();
   if (/No credentials for/i.test(t)) return "Bạn chưa đăng nhập Bugzilla (hoặc đã đăng xuất): bạn đăng nhập rồi thử lại nhé.";
-  if (/Web login failed|username or password you entered is not valid|API key you specified is invalid/i.test(t)) {
-    return "Bugzilla không nhận tài khoản đã lưu (có thể mật khẩu hoặc API key vừa đổi): bạn đăng xuất rồi đăng nhập lại nhé.";
+  if (/Web login failed|(username|login) or password you entered is not valid|API key you specified is invalid/i.test(t)) {
+    return "Bugzilla không nhận tài khoản đã lưu (có thể mật khẩu vừa đổi): bạn đăng xuất rồi đăng nhập lại nhé.";
   }
+  if (/Bugzilla locked this login/i.test(t)) return "Bugzilla đang tạm khoá đăng nhập tài khoản này vì nhập sai mật khẩu nhiều lần: bạn đợi một lúc rồi thử lại nhé.";
+  if (/The account is disabled on/i.test(t)) return "Tài khoản Bugzilla này đã bị vô hiệu hoá: bạn liên hệ người quản trị Bugzilla nhé.";
   return t;
 }
 
@@ -97,8 +99,8 @@ export function createKit(cfg) {
     });
   }
 
-  // The kit config's accounts. Its default server is the account the UI shows; other servers that
-  // have one (set up by hand) still work for their own links.
+  // The kit config's accounts. The UI signs in on the Bugzilla of the config (server()); other servers
+  // that have an account (set up by hand) still work for their own links.
   function kitConfig() {
     const data = readJson(cfg.kitConfig, {}) || {};
     return { servers: data.servers || {}, products: data.products || {}, defaultServer: data.default_server || "" };
@@ -110,8 +112,11 @@ export function createKit(cfg) {
     return base || (names.length === 1 ? names[0] : "");
   }
 
+  // The Bugzilla everyone signs in to: cfg.bugzillaUrl, else the kit config's default server.
+  const server = () => baseOf(cfg.bugzillaUrl) || defaultServer();
+
   // { server, login, name, apiKey } without the secrets, or null when nobody is signed in there.
-  function account(base = defaultServer()) {
+  function account(base = server()) {
     if (!base) return null;
     const { servers } = kitConfig();
     const key = Object.keys(servers).find(k => k.toLowerCase() === String(base).toLowerCase());
@@ -195,20 +200,26 @@ export function createKit(cfg) {
 
     account,
     defaultServer,
+    server,
 
-    // Checks the account on Bugzilla and saves it (the script does both); throws with .reason
-    // (input, server, password, api_key) when Bugzilla or the input says no.
-    async login({ server, login, password, apiKey = "" }) {
-      const r = await run(["login", String(server)], JSON.stringify({ login, password, api_key: apiKey }));
+    // Checks the account on Bugzilla and saves it (the script does both). When Bugzilla or the input
+    // says no, throws with .reason (input, server, api_key, or the login form's password, locked,
+    // disabled) and what Bugzilla told: remaining tries and lockout minutes, until when, an admin's reason.
+    async login({ server: base = server(), login, password, apiKey = "" }) {
+      const r = await run(["login", String(base)], JSON.stringify({ login, password, api_key: apiKey }));
       let out = null;
       try { out = JSON.parse(r.stdout); } catch { /* not JSON: the script failed before answering */ }
       if (!out) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `login exited with ${r.code}`), { reason: "server" });
-      if (!out.ok) throw Object.assign(new Error(out.message), { reason: out.reason });
+      if (!out.ok) {
+        const { reason, detail = "", remaining = null, minutes = null, until = "" } = out;
+        throw Object.assign(new Error(out.message), { reason, detail, remaining, minutes, until });
+      }
       return account(out.server);
     },
 
-    async logout() {
-      const r = await run(["logout"]);
+    // Forgets the account of a server (the one everyone signs in to by default); the address stays.
+    async logout(base = server()) {
+      const r = await run(["logout", ...(base ? [String(base)] : [])]);
       if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `logout exited with ${r.code}`);
     },
 

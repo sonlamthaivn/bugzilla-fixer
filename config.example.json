@@ -1,5 +1,6 @@
 {
   "port": 4870,
+  "bugzillaUrl": "http://bugzilla.hayhay.one:8888",
   "projectRoots": ["~/Projects"],
   "engine": "claude",
   "autoApply": true,

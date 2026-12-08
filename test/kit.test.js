@@ -26,6 +26,13 @@ function fakeBugzilla() {
         const form = new URLSearchParams(body);
         const good = form.get("Bugzilla_login") === ME && form.get("Bugzilla_password") === "pä ss\"w" && form.get("Bugzilla_login_token") === "tok";
         res.writeHead(200, { "Content-Type": "text/html", ...(good ? { "Set-Cookie": "Bugzilla_logincookie=c1; Path=/" } : {}) });
+        // Bugzilla 5.0's error pages: a locked account, and the warning before a lockout.
+        if (form.get("Bugzilla_login").startsWith("locked@")) {
+          return res.end('<title>Account Locked</title><div id="error_msg" class="throw_error">Your IP (127.0.0.1) has been locked out of this account until 2026-12-08 16:05:12 ICT, as you have exceeded the maximum number of login attempts.</div>');
+        }
+        if (form.get("Bugzilla_password") === "almost") {
+          return res.end('<title>Invalid Login Or Password</title><div id="error_msg" class="throw_error">The login or password you entered is not valid. If you do not enter the correct password after 1 more attempt(s), you will be locked out of this account for 30 minutes.</div>');
+        }
         res.end("<html></html>");
       });
       return undefined;
@@ -43,12 +50,16 @@ test("kit: signs in through the script's stdin; the UI's account wins over BUGZI
   const saved = { ...process.env };
   Object.assign(process.env, { BUGZILLA_LOGIN: "someone@else", BUGZILLA_PASSWORD: "theirs", BUGZILLA_URL: "http://elsewhere" });
   try {
-    const kit = createKit(loadConfig({ kitConfig: path.join(tmp, "kit", "config.json"), dataDir: path.join(tmp, "data") }));
+    const kitFile = path.join(tmp, "kit", "config.json");
+    const kit = createKit(loadConfig({ kitConfig: kitFile, dataDir: path.join(tmp, "data"), bugzillaUrl: `${base}/` }));
+    assert.equal(kit.server(), base, "the Bugzilla of the config");
     assert.equal(kit.account(), null);
-    await assert.rejects(kit.login({ server: base, login: ME, password: "wrong" }), error => error.reason === "password");
+    await assert.rejects(kit.login({ login: ME, password: "wrong" }), error => error.reason === "password" && error.remaining === null);
+    await assert.rejects(kit.login({ login: ME, password: "almost" }), error => error.reason === "password" && error.remaining === 1 && error.minutes === 30);
+    await assert.rejects(kit.login({ login: "locked@example.com", password: "x" }), error => error.reason === "locked" && error.until === "2026-12-08 16:05:12 ICT");
     await assert.rejects(kit.login({ server: base + "/nothing-here", login: ME, password: "x" }), error => error.reason === "server");
 
-    const account = await kit.login({ server: `${base}/show_bug.cgi?id=7`, login: ME, password: "pä ss\"w" });
+    const account = await kit.login({ login: ME, password: "pä ss\"w" });
     assert.deepEqual(account, { server: base, login: ME, name: "Lê Thu Hà", apiKey: false });
     assert.deepEqual(kit.account(), account);
     assert.equal(kit.account(base.toUpperCase()).login, ME, "server addresses compare without case");
@@ -59,7 +70,8 @@ test("kit: signs in through the script's stdin; the UI's account wins over BUGZI
 
     await kit.logout();
     assert.equal(kit.account(), null);
-    assert.equal(kit.defaultServer(), base, "the address stays for the next login");
+    assert.equal(kit.defaultServer(), base, "the address stays in the kit config");
+    assert.equal(createKit(loadConfig({ kitConfig: kitFile, bugzillaUrl: "" })).server(), base, "without bugzillaUrl: the kit config's server");
   } finally {
     for (const name of ["BUGZILLA_LOGIN", "BUGZILLA_PASSWORD", "BUGZILLA_URL"]) {
       if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];

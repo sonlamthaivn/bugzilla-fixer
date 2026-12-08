@@ -134,6 +134,7 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 .panel h4 { margin: 20px 0 6px; font: 22px/1.1 var(--font-pixel); font-weight: 400; }
 .login-form .small-print { margin: 14px 0 0; font-size: 14px; }
 .login-form .waiting { margin: 0 0 16px; padding: 8px 12px; border-left: 4px solid var(--cyan); overflow-wrap: anywhere; }
+.login-form .caps { color: var(--warn); font-weight: 600; }
 .game-btn .sprite { --s: 2px; filter: drop-shadow(2px 0 0 #7564d6) drop-shadow(-2px 0 0 #7564d6) drop-shadow(0 2px 0 #7564d6) drop-shadow(0 -2px 0 #7564d6); }
 .game-btn:hover .sprite { animation: hop .2s steps(2) infinite; }
 .topbar .button { --pc: #b6ff3b; box-shadow: 0 -3px 0 var(--pc), 0 3px 0 var(--pc), -3px 0 0 var(--pc), 3px 0 0 var(--pc); }

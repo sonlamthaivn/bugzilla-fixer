@@ -15,7 +15,7 @@ export function setup() {
   // settingsFile: never the developer's own config.json.
   const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0, settingsFile: path.join(tmp, "config.json") });
   cfg.engines.mock2 = { ...cfg.engines.mock, type: "mock" }; // a second engine to switch to
-  const calls = { apply: [], map: [], plans: [], login: [] };
+  const calls = { apply: [], map: [], plans: [], login: [], logout: [] };
   // limitOnce: the next fetched run's agent stops on a usage limit after deciding one bug.
   // ids: the bugs a fetch returns (every bug of the world when null).
   const flags = { limitOnce: false, ids: null };
@@ -23,8 +23,9 @@ export function setup() {
   // Bugzilla as the fake kit sees it: each bug's status and how many comments other people wrote.
   const world = Object.fromEntries(["101", "102", "103"].map(id => [id, { status: "CONFIRMED", resolution: "", others: 1 }]));
   const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
-  // The account signed in through the UI (null: signed out). Bugzilla takes the password "pw".
-  let signedIn = { server: "http://bz", login: "me@example.com", name: "Trần Minh Dũng", apiKey: false };
+  // The account signed in through the UI (null: signed out). Bugzilla takes the password "pw"; it has
+  // locked locked@ (too many failures) and disabled gone@, and warns before a lockout for "almost".
+  let signedIn ={ server: "http://bz", login: "me@example.com", name: "Trần Minh Dũng", apiKey: false };
   const kit = {
     script: "/fake/bugzilla.py",
     readPlan: dir => readJson(path.join(dir, "plan.json")),
@@ -61,13 +62,17 @@ export function setup() {
       return { ...signedIn };
     },
     defaultServer: () => "http://bz",
+    server: () => "http://bz",
     async login({ server, login, password, apiKey }) {
       calls.login.push({ server, login, apiKey }); // what the script gets besides the password
-      if (password !== "pw") throw Object.assign(new Error("Web login failed for http://bz"), { reason: "password" });
+      const refuse = (reason, more = {}) => Object.assign(new Error(`Bugzilla said no (${reason})`), { reason, detail: "", remaining: null, minutes: null, until: "", ...more });
+      if (login.startsWith("locked@")) throw refuse("locked", { until: "2026-12-08 16:05:12 ICT" });
+      if (login.startsWith("gone@")) throw refuse("disabled", { detail: "Đã nghỉ việc." });
+      if (password !== "pw") throw refuse("password", password === "almost" ? { remaining: 2, minutes: 30 } : {});
       signedIn = { server: baseOf(server), login, name: "Trần Minh Dũng", apiKey: Boolean(apiKey) };
       return { ...signedIn };
     },
-    async logout() { signedIn = null; },
+    async logout(server) { calls.logout.push(server); signedIn = null; },
     async mapProduct(product, repoPath) { calls.map.push([product, repoPath]); productMap[product] = { repo: repoPath }; },
     categorize,
   };

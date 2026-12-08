@@ -526,7 +526,7 @@ test("a run needs the Bugzilla account signed in, on the server of its links", a
   const { cfg, kit, engines } = setup();
   const manager = createRunManager({ cfg, kit, engines });
   await assert.rejects(manager.create({ link: "101\nhttp://other.example/bugzilla/show_bug.cgi?id=5", project: "Game" }),
-    /thuộc Bugzilla http:\/\/other\.example\/bugzilla, còn bạn đang đăng nhập http:\/\/bz/);
+    /thuộc Bugzilla http:\/\/other\.example\/bugzilla, còn mình làm việc với Bugzilla http:\/\/bz/);
   const run = await manager.create({ link: "HTTP://BZ/show_bug.cgi?id=101", project: "Game" });
   await waitFor(() => manager.get(run.id).status === "waiting", "waiting");
   assert.equal(manager.bugzillaBusy(), false);
