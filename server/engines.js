@@ -6,8 +6,8 @@
 // Every parser yields the same event kinds: session, text, tool, tool-error, result, raw.
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import readline from "node:readline";
+import { findOnPath, spawnCommand } from "./command.js";
 
 function shorten(text, max = 180) {
   const s = String(text || "").replace(/\s+/g, " ").trim();
@@ -270,12 +270,9 @@ const TYPES = {
 // Engine type: explicit "type" in config, else the engine's name (claude/codex/antigravity/mock).
 export const engineType = (name, engine = {}) => engine.type || name;
 
-// True when the engine's binary is an existing file or found on PATH.
+// True when the engine's binary is an existing file or found on PATH (with PATHEXT on Windows).
 export function engineAvailable(engine = {}) {
-  const bin = engine.bin;
-  if (!bin) return false;
-  if (bin.includes("/")) return fs.existsSync(bin);
-  return (process.env.PATH || "").split(path.delimiter).some(dir => dir && fs.existsSync(path.join(dir, bin)));
+  return Boolean(engine.bin && findOnPath(engine.bin));
 }
 
 export function createEngines(cfg) {
@@ -295,7 +292,7 @@ export function createEngines(cfg) {
   function run(name, { cwd, prompt, resume, addDirs, workDir, overrides, onEvent = () => {}, onSpawn = () => {} }) {
     const { bin, args, env, parser, stdin, logFile } = command(name, { cwd, resume, addDirs, workDir, overrides, prompt });
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawnCommand(bin, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
       onSpawn(child);
       let sessionId = resume || null, result = null, stderr = "";
       readline.createInterface({ input: child.stdout }).on("line", line => {

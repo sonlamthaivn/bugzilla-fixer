@@ -6,7 +6,7 @@ Trợ lý xưng "mình" và gọi bạn là "bạn". Comment gửi tester cũng 
 
 ## Cần có
 
-- Node.js 20 trở lên (không cần `npm install`: không có thư viện ngoài).
+- Node.js 22 trở lên (không cần `npm install`: không có thư viện ngoài).
 - Python 3 (script của skill chỉ dùng thư viện chuẩn).
 - Tài khoản Bugzilla của chính bạn: mở giao diện là gặp trang đăng nhập (xem *Đăng nhập Bugzilla*).
 - Ít nhất một agent CLI đã đăng nhập; agent chạy bằng tài khoản của bạn:

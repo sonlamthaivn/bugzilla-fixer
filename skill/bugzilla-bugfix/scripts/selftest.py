@@ -158,7 +158,7 @@ def main():
     cfg["servers"][base] = {"login": ME, "password": "pw"}
     cfg["default_server"] = base
     bz.save_config(cfg)
-    assert oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
+    assert os.name == "nt" or oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
     server = bz.Server(base)
 
     def targets():
@@ -332,7 +332,7 @@ def main():
         cfg = bz.load_config()
         assert cfg["default_server"] == base and cfg["servers"][base] == {
             "login": ME, "password": "pw", "name": "Trần Minh Dũng", "api_key": "key1"}, cfg
-        assert oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
+        assert os.name == "nt" or oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
         code, out = login(base, login=ME, password="pw")
         assert code == 0 and "api_key" not in bz.load_config()["servers"][base], "a login without a key drops the old one"
         r = subprocess.run(script + ["logout"], capture_output=True, text=True)

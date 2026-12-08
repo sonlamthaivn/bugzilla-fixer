@@ -12,6 +12,7 @@ import { createRunManager, HttpError } from "./runs.js";
 import { listProjects } from "./projects.js";
 import { createModelCatalog } from "./models.js";
 import { givenName } from "./voice.js";
+import { pythonCommand } from "./command.js";
 import { createPicker } from "./picker.js";
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
@@ -150,7 +151,7 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
         try {
           account = await kit.login({ server, login, password, apiKey: String(body.apiKey || "").trim() });
         } catch (error) {
-          if (error.code === "ENOENT") throw new HttpError(500, `Không chạy được Python (${cfg.python}): bạn cài Python 3 rồi thử lại nhé.`);
+          if (error.code === "ENOENT") throw new HttpError(500, `Không chạy được Python (${pythonCommand(cfg.python).label}): bạn cài Python 3 rồi thử lại nhé.`);
           const explain = LOGIN_ERRORS[error.reason] || LOGIN_ERRORS.server;
           throw new HttpError(error.reason === "server" || !error.reason ? 502 : 400, explain(error.message, server));
         }

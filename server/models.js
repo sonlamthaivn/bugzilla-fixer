@@ -9,8 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { spawn, execFile } from "node:child_process";
 import { engineType } from "./engines.js";
+import { spawnCommand, stopProcess } from "./command.js";
 
 const TIMEOUT = 25000;
 const OK_TTL = 30 * 60 * 1000;
@@ -20,13 +20,13 @@ const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max|ultra)$/;
 // Talks to a CLI over newline-delimited JSON on stdio until onMessage calls done(value).
 function talk(bin, args, { cwd, start, onMessage, timeout = TIMEOUT }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnCommand(bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
     let stderr = "", settled = false;
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.kill();
+      stopProcess(child);
       if (error) reject(error); else resolve(value);
     };
     const timer = setTimeout(() => finish(new Error("CLI không trả lời kịp")), timeout);
@@ -111,8 +111,15 @@ function codexConfigured() {
 
 function agyModels(engine, cwd) {
   return new Promise((resolve, reject) => {
-    execFile(engine.bin, ["models"], { cwd, timeout: TIMEOUT }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(String(stderr || error.message).trim().slice(-300)));
+    const child = spawnCommand(engine.bin, ["models"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    const timer = setTimeout(() => { stopProcess(child); reject(new Error("CLI không trả lời kịp")); }, TIMEOUT);
+    child.stdout.on("data", d => { stdout += d; });
+    child.stderr.on("data", d => { stderr += d; });
+    child.on("error", error => { clearTimeout(timer); reject(error); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(String(stderr || `agy models dừng (mã ${code})`).trim().slice(-300)));
       const models = String(stdout).split("\n").map(line => line.split("\t")).filter(p => p.length >= 2 && p[0].trim())
         .map(([id, name]) => ({
           value: id.trim(), label: name.trim(), description: "",

@@ -1,7 +1,7 @@
 // Wrapper around the bugzilla-bugfix skill's scripts/bugzilla.py: the deterministic, token-free steps.
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { pythonCommand, spawnCommand } from "./command.js";
 
 // Decisions the UI applies to Bugzilla on its own, and decisions that need the user first.
 export const READY_ACTIONS = new Set(["fixed", "later", "wontfix", "duplicate", "comment"]);
@@ -78,13 +78,15 @@ export function createKit(cfg) {
 
   // The account signed in through the UI is the one the script uses: same config file, and no
   // BUGZILLA_LOGIN/PASSWORD/API_KEY/URL from the environment overriding it behind the UI's back.
-  const env = { ...process.env, BUGZILLA_KIT_CONFIG: cfg.kitConfig };
+  // UTF-8 in and out, also where Windows would default to a code page.
+  const env = { ...process.env, BUGZILLA_KIT_CONFIG: cfg.kitConfig, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
+  const python = pythonCommand(cfg.python);
   for (const name of ["BUGZILLA_URL", "BUGZILLA_LOGIN", "BUGZILLA_PASSWORD", "BUGZILLA_API_KEY"]) delete env[name];
 
   // input: text for the script's stdin (secrets go there, never in argv, which other users can read).
   function run(args, input = "") {
     return new Promise((resolve, reject) => {
-      const child = spawn(cfg.python, [script, ...args], { env });
+      const child = spawnCommand(python.cmd, [...python.pre, script, ...args], { env });
       let stdout = "", stderr = "";
       child.stdout.on("data", d => { stdout += d; });
       child.stderr.on("data", d => { stderr += d; });

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultPython } from "./command.js";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = os.homedir();
@@ -10,7 +11,7 @@ const HOME = os.homedir();
 export function expandHome(p) {
   if (typeof p !== "string") return p;
   if (p === "~") return HOME;
-  return p.startsWith("~/") ? path.join(HOME, p.slice(2)) : p;
+  return /^~[\\/]/.test(p) ? path.join(HOME, p.slice(2)) : p;
 }
 
 // Tools the agent may use without asking; anything else goes through the permission mode
@@ -20,7 +21,7 @@ export function expandHome(p) {
 // chain (cmd && echo -- && cmd | sort) that no rule covers: hence the harmless shell glue below.
 export const DEFAULT_ALLOWED_TOOLS = [
   "Read", "Edit", "Write", "Glob", "Grep", "Skill",
-  "Bash(python3:*)", "Bash(node:*)", "Bash(bun:*)", "Bash(npm test:*)", "Bash(npx:*)",
+  "Bash(python3:*)", "Bash(python:*)", "Bash(py:*)", "Bash(node:*)", "Bash(bun:*)", "Bash(npm test:*)", "Bash(npx:*)",
   "Bash(rg:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)",
   "Bash(tail:*)", "Bash(wc:*)", "Bash(sed -n:*)", "Bash(ffmpeg:*)", "Bash(ffprobe:*)",
   "Bash(cd:*)", "Bash(pwd:*)", "Bash(echo:*)", "Bash(printf:*)", "Bash(true:*)", "Bash(sort:*)",
@@ -46,7 +47,9 @@ function defaults() {
     // The skill ships with this repo; point elsewhere only to try another copy of it.
     skillDir: path.join(ROOT, "skill", "bugzilla-bugfix"),
     kitConfig: path.join(HOME, ".config/bugzilla-kit/config.json"),
-    python: "python3",
+    // Python 3: a command, or a list for a command with arguments. Default: python3; on Windows the py
+    // launcher (["py", "-3"]) when there is one, else python.
+    python: defaultPython(),
     engine: "claude",
     autoApply: true,
     // Comments for testers get a greeting and thanks (server/voice.js): the new-run form's default, each
@@ -61,7 +64,7 @@ function defaults() {
     cleanup: { compactAfterDays: 7, deleteAfterDays: 0, uploadsAfterDays: 7 },
     engines: {
       claude: {
-        bin: fs.existsSync(localClaude) ? localClaude : "claude",
+        bin: firstExisting([localClaude, localClaude + ".exe"], "claude"),
         model: "",
         effort: "",
         permissionMode: "auto",
@@ -88,7 +91,7 @@ function defaults() {
       // Allow rules, which skip the review: the Bash(...) entries of allowedTools, as command(...),
       // plus `allow` (agy rules such as "command(npm run build)", added to those).
       antigravity: {
-        bin: firstExisting([path.join(HOME, ".gemini/bin/agy"), path.join(HOME, ".local/bin/agy")], "agy"),
+        bin: firstExisting([".gemini/bin/agy", ".local/bin/agy"].flatMap(p => [path.join(HOME, p), path.join(HOME, p + ".exe")]), "agy"),
         model: "",
         effort: "",
         mode: "auto",

@@ -953,7 +953,15 @@ def cmd_frames(args):
     print(json.dumps(res, ensure_ascii=False))
 
 
+def utf8_output():
+    """Vietnamese text out to any console or pipe: Windows would use its code page and fail on it."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv=None):
+    utf8_output()
     p = argparse.ArgumentParser(prog="bugzilla.py", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", help="Bugzilla base URL when targets are plain ids")

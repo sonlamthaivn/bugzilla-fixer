@@ -308,6 +308,9 @@ def cmd_copy(args):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # UTF-8 out, also where Windows would use its code page
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tree")

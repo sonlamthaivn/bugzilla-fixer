@@ -11,6 +11,7 @@ import { branchOf, listProjects, resolveProject } from "./projects.js";
 import { engineAvailable } from "./engines.js";
 import { HttpError } from "./errors.js";
 import { dress, givenName } from "./voice.js";
+import { pythonCommand, stopProcess } from "./command.js";
 import { createProjectStore, projectKey } from "./store.js";
 import { IMAGE_NAME, compactRunDir, createUploads, dirSize, freeableSize, imageType } from "./storage.js";
 
@@ -31,6 +32,8 @@ const clip = (text, max = 300) => { const s = String(text || "").replace(/\s+/g,
 // Runs of one project work side by side on different bugs, in the same working tree.
 const SHARED_REPO = "- Other agents may be fixing other bugs in this repo at the same time: touch only what your bugs need, undo your own edits by hand (never git checkout, restore, stash or reset), and if a check fails in code you did not change, say so instead of fixing it.";
 const BUSY_NOTE = "Being fixed by another agent in this repo right now, not in plan.json";
+// Windows has no python3: the agent is told the command that works here.
+const pythonNote = python => (python && python !== "python3" ? [`- Python here: \`${python}\` (where the skill says python3).`] : []);
 
 // voice: the server dresses comments for testers (voice.js), so the agent writes the content only.
 const planRules = (workDir, voice = true) => [
@@ -43,12 +46,13 @@ const planRules = (workDir, voice = true) => [
   "Finish with a short Vietnamese summary.",
 ];
 
-export function firstPrompt({ skillDir, workDir, request, images = [], news = [], voice = true }) {
+export function firstPrompt({ skillDir, workDir, request, images = [], news = [], voice = true, python = "" }) {
   return [
     `Use the bugzilla-bugfix skill (${skillDir}/SKILL.md) in UI mode.`,
     `Work dir: ${workDir}`,
     "- The bugs are already fetched there: read digest.md, do not run fetch again.",
     "- The game repo is the current directory.",
+    ...pythonNote(python),
     SHARED_REPO,
     `- Extra request from the user: ${String(request || "").trim() || "none"}.`,
     ...(images.length ? [`- Images from the user, look at them: ${images.join(", ")}`] : []),
@@ -62,7 +66,7 @@ export function firstPrompt({ skillDir, workDir, request, images = [], news = []
 // engine/model. mode "resume": the same session goes on (it remembers everything); "rejoin": this
 // engine's earlier session goes on, told that another agent worked meanwhile; "new": a fresh session
 // takes the run over from the files (digest, plan.json, the repo's uncommitted changes) and a recap.
-export function continuePrompt({ mode, skillDir, workDir, request, previous, reason, decided = [], undecided = [], answers = [], notes = "", text = "", images = [], voice = true }) {
+export function continuePrompt({ mode, skillDir, workDir, request, previous, reason, decided = [], undecided = [], answers = [], notes = "", text = "", images = [], voice = true, python = "" }) {
   const task = `Task: ${String(text || "").trim() || "finish the work: triage and fix the bugs still undecided in plan.json, verify, and record the decisions."}`;
   const pictures = images.length ? [`Images from the user, look at them: ${images.join(", ")}`] : [];
   const todo = `Decided in plan.json: ${decided.join(", ") || "none"}. Still to decide: ${undecided.join(", ") || "none"}.`;
@@ -88,6 +92,7 @@ export function continuePrompt({ mode, skillDir, workDir, request, previous, rea
     `You take over a run that another agent (${previous}) could not finish (${reason}).`,
     "- The bugs are already fetched there: read digest.md, do not run fetch again.",
     "- The game repo is the current directory and holds the previous agent's uncommitted changes: check git status and git diff first, build on them, do not redo them.",
+    ...pythonNote(python),
     SHARED_REPO,
     `- ${todo} Keep the decisions already made unless clearly wrong.`,
     ...(answers.length ? ["- The user's answers so far:", ...answers.map(a => `  - Bug ${a.id}: ${a.text}`)] : []),
@@ -665,7 +670,7 @@ export function createRunManager({ cfg, kit, engines }) {
       resume: mode === "resume" ? run.sessionId : mode === "rejoin" ? sessions[engine] : null,
       decided: entries.filter(([, e]) => e && e.action).length, total: entries.length,
       prompt: continuePrompt({
-        mode, skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, previous, reason, voice: voiceOn(run),
+        mode, skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, previous, reason, voice: voiceOn(run), python: pythonCommand(cfg.python).label,
         decided: entries.filter(([, e]) => e && e.action).map(([id]) => id),
         undecided: entries.filter(([, e]) => !e || !e.action).map(([id]) => id),
         answers: run.bugs.filter(b => b.userAnswer || (b.userImages || []).length).map(b => ({ id: b.id, text: b.userAnswer || "(see the images)" })),
@@ -696,7 +701,7 @@ export function createRunManager({ cfg, kit, engines }) {
       const own = run.bugs.filter(b => !b.held).map(b => b.id);
       if (own.length) {
         const images = (run.images || []).map(name => imagePath(run, name));
-        await round(run, flow, firstPrompt({ skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, images, news, voice: voiceOn(run) }), { kind: "first", task: run.request, bugs: own });
+        await round(run, flow, firstPrompt({ skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, images, news, voice: voiceOn(run), python: pythonCommand(cfg.python).label }), { kind: "first", task: run.request, bugs: own });
       } else if (!run.bugs.length) {
         return setStatus(run, "done", { summary: `Mọi bug trong link đều đang có lượt khác sửa (${busyText(taken)}): lượt này không cần làm gì.` });
       } else {
@@ -1160,9 +1165,9 @@ export function createRunManager({ cfg, kit, engines }) {
       setStatus(run, "cancelled");
       const child = children.get(id);
       if (child) {
-        child.kill("SIGTERM");
+        stopProcess(child);
         // An agent that ignores SIGTERM is killed outright: a continue waits for it to exit.
-        setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, KILL_AFTER).unref();
+        setTimeout(() => stopProcess(child, { force: true }), KILL_AFTER).unref();
       }
       step(run, "Đã huỷ.");
       return run;
