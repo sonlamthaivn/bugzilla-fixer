@@ -4,29 +4,77 @@ Giao diện web chạy trên máy bạn để xử lý bug Bugzilla bằng AI: d
 
 Trợ lý xưng "mình" và gọi bạn là "bạn". Comment gửi tester cũng vậy: chào người tạo bug bằng tên rồi cảm ơn họ (xem *Comment gửi tester*). Prompt gửi agent giữ giọng trung tính.
 
-## Cần có
+## Cài đặt
 
-- Node.js 22 trở lên (không cần `npm install`: không có thư viện ngoài).
-- Python 3 (script của skill chỉ dùng thư viện chuẩn).
-- Tài khoản Bugzilla của chính bạn: mở giao diện là gặp trang đăng nhập (xem *Đăng nhập Bugzilla*).
-- Ít nhất một agent CLI đã đăng nhập; agent chạy bằng tài khoản của bạn:
-  - **Claude Code** (`claude`), mặc định;
-  - **Codex** (`codex`; nếu không có trong PATH, server tự dùng bản đi kèm ChatGPT.app);
-  - **Antigravity** (`agy`).
+Mỗi người cài trên máy mình và dùng tài khoản Bugzilla, agent AI của chính mình. Không cần `npm install`: trợ lý không dùng thư viện ngoài.
 
-  Chọn engine trong *Tuỳ chọn nâng cao* khi tạo lượt; engine chưa cài hiện "(chưa cài)".
+### Cần có
 
-## Chạy
+- **Node.js 22** trở lên.
+- **Python 3.8** trở lên (script của skill chỉ dùng thư viện chuẩn).
+- **git**.
+- Ít nhất một **agent CLI**, chạy bằng tài khoản của bạn:
+  - **Claude Code** (`claude`), mặc định: `npm install -g @anthropic-ai/claude-code`;
+  - **Codex** (`codex`): `npm install -g @openai/codex` (trên macOS, bản đi kèm ChatGPT.app cũng dùng được);
+  - **Antigravity** (`agy`): cài theo hướng dẫn của Google.
+
+  Cài xong, chạy CLI đó một lần trong terminal để đăng nhập. Chọn engine trong *Tuỳ chọn nâng cao* khi tạo lượt; engine chưa cài hiện "(chưa cài)".
+- Tài khoản Bugzilla của bạn (xem *Đăng nhập Bugzilla*).
+
+Script `setup` kiểm tra tất cả những thứ trên, chỉ lệnh cài cái còn thiếu và chạy thử skill. Nó không cài gì và không đổi gì trên máy, trừ khi bạn bật *tự chạy* (xem dưới). Chạy lại bao nhiêu lần cũng được.
+
+### macOS
 
 ```bash
 git clone <địa-chỉ-repo> tro-ly-fix-bug
 cd tro-ly-fix-bug
-npm start      # mở http://127.0.0.1:4870
+./setup.sh
 ```
 
-Lần đầu mở giao diện: đăng nhập Bugzilla, rồi ở trang **Cài đặt** bấm **+ Chọn thư mục…** để chọn thư mục chứa các repo game (hoặc chính một repo game). Hộp chọn thư mục là của máy bạn (Finder trên macOS, hộp thoại Windows); nếu không thấy nó hiện lên, xem sau cửa sổ trình duyệt. Mình gợi ý các repo git nằm ngay trong thư mục đó.
+Thiếu gì thì setup chỉ cách cài (ví dụ `brew install node`, `xcode-select --install`); cài xong chạy lại `./setup.sh`. Rồi chạy trợ lý:
 
-`npm run dev` tự khởi động lại khi sửa code server; `npm test` chạy test (không tốn token, không đụng Bugzilla).
+- bấm đúp **start.command** trong Finder;
+- hoặc `npm run app` trong terminal.
+
+Trình duyệt tự mở `http://127.0.0.1:4870`. Đóng cửa sổ Terminal (hoặc Ctrl+C) để dừng trợ lý.
+
+### Windows
+
+Chưa có git thì cài trước: `winget install Git.Git`. Rồi trong PowerShell (hoặc Command Prompt):
+
+```bat
+git clone <địa-chỉ-repo> tro-ly-fix-bug
+cd tro-ly-fix-bug
+.\setup.cmd
+```
+
+Bấm đúp **setup.cmd** trong File Explorer cũng được. Thiếu gì thì setup chỉ lệnh cài bằng `winget` (ví dụ `winget install OpenJS.NodeJS.LTS`, `winget install Python.Python.3.13`); cài xong **mở cửa sổ mới** (để Windows nhận PATH mới) rồi chạy lại `.\setup.cmd`. Rồi chạy trợ lý:
+
+- bấm đúp **start.cmd**;
+- hoặc `npm run app`.
+
+Trình duyệt tự mở `http://127.0.0.1:4870`. Đóng cửa sổ đen (hoặc Ctrl+C) để dừng trợ lý.
+
+### Lần đầu mở
+
+Đăng nhập Bugzilla, rồi ở trang **Cài đặt** bấm **+ Chọn thư mục…** để chọn thư mục chứa các repo game (hoặc chính một repo game). Hộp chọn thư mục là của máy bạn (Finder trên macOS, hộp thoại Windows); nếu không thấy nó hiện lên, xem sau cửa sổ trình duyệt. Mình gợi ý các repo git nằm ngay trong thư mục đó.
+
+Bấm đúp start.command / start.cmd (hoặc `npm run app`) khi trợ lý đang chạy thì chỉ mở trang của nó, không chạy thêm bản thứ hai. `npm start` chạy trợ lý mà không mở trình duyệt.
+
+### Tự chạy khi đăng nhập máy (không bắt buộc)
+
+- **macOS**: `./setup.sh --autostart`. Trợ lý chạy nền mỗi khi bạn đăng nhập (log ở `data/server.log`). Bỏ bằng `./setup.sh --no-autostart`. Đổi bản Node.js (ví dụ qua nvm) thì chạy lại `--autostart`.
+- **Windows**: `.\setup.cmd -Autostart`. Mỗi lần đăng nhập Windows, trợ lý chạy trong một cửa sổ thu nhỏ trên thanh tác vụ. Bỏ bằng `.\setup.cmd -NoAutostart` (trợ lý đang chạy vẫn chạy tới khi bạn đóng cửa sổ đó).
+
+### Cập nhật
+
+```bash
+git pull
+```
+
+rồi khởi động lại trợ lý: đóng cửa sổ của nó và mở lại. Nếu trợ lý đang tự chạy nền: trên macOS chạy `launchctl kickstart -k gui/$(id -u)/local.tro-ly-fix-bug`; trên Windows đóng cửa sổ thu nhỏ của nó rồi chạy `.\setup.cmd -Autostart` (setup mở lại trợ lý khi nó chưa chạy). Nên khởi động lại lúc không có lượt nào đang chạy: lượt đang chạy sẽ dừng, bấm **Làm tiếp** để chạy nốt.
+
+Lượt chạy, ảnh và cài đặt nằm trong `data/` và `config.json` của thư mục trợ lý; `git pull` không đụng tới chúng.
 
 ## Đăng nhập Bugzilla
 
@@ -151,3 +199,11 @@ Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa l
 - Mật khẩu Bugzilla chỉ được lưu trong `~/.config/bugzilla-kit/config.json` (Windows: `%USERPROFILE%\.config\bugzilla-kit\config.json`), chỉ tài khoản máy của bạn đọc được. Lúc đăng nhập, mật khẩu đi từ trình duyệt qua server tới script của skill (qua stdin, không nằm trên dòng lệnh); server không lưu và không trả mật khẩu qua API.
 - Các lệnh REST gửi tài khoản trong tham số URL (có Bugzilla bỏ qua header). Nếu Bugzilla của bạn chạy `http://` (không mã hoá), nên dùng API key: mật khẩu khi đó không nằm trên các URL đó.
 - Agent được dặn không tự cập nhật Bugzilla và không commit; việc cập nhật do server làm bằng script của skill.
+- Đừng đổi `host` trong `config.json` thành `0.0.0.0`: khi đó ai cùng mạng cũng dùng được tài khoản Bugzilla và agent trên máy bạn.
+
+## Phát triển và giấy phép
+
+- `npm run dev`: tự khởi động lại khi sửa code server. `npm test`: chạy test (không tốn token, không đụng Bugzilla). `python3 skill/bugzilla-bugfix/scripts/selftest.py` (Windows: `py -3 …`): test của skill với một Bugzilla giả.
+- `AGENTS.md` mô tả cấu trúc code, cho người và cho agent sửa trợ lý.
+- Gặp lỗi hoặc muốn góp ý: mở issue, kèm vài dòng cuối trong cửa sổ chạy trợ lý (hoặc `data/server.log`). Đừng dán mật khẩu hay API key.
+- Giấy phép MIT (xem `LICENSE`). Font VT323 và Press Start 2P theo giấy phép SIL OFL (`public/fonts/`).
