@@ -89,7 +89,7 @@ Lỗi nặng (crash, treo, kẹt thao tác, mất tiến trình, mất tiền/v�
 Các lệnh dưới chạy ở thư mục repo Bugzilla Fixer (`K=skill/bugzilla-bugfix/scripts/bugzilla.py`).
 
 - Game mới: lần đầu skill sẽ hỏi repo nằm ở đâu, rồi tự lưu. Lưu tay: `python3 $K map set "<Tên product>" <đường-dẫn-repo> --branch <nhánh>`
-- Server hoặc tài khoản mới, đổi mật khẩu: `python3 $K config set-server <url> --login <email> --password <mật-khẩu>` (hoặc `--api-key <key>`)
+- Server hoặc tài khoản mới, đổi mật khẩu: đăng nhập trong giao diện Bugzilla Fixer, hoặc tự chạy `python3 $K config set-server <url> --login <email>` trong terminal: script hỏi mật khẩu (đừng gõ mật khẩu trên dòng lệnh hay dán vào chat). Dùng API key thì thêm `--api-key <key>`.
 - Xem cấu hình (mật khẩu được che): `python3 $K config show`
 
 Mật khẩu chỉ nằm trong `~/.config/bugzilla-kit/config.json` (Windows: `%USERPROFILE%\.config\bugzilla-kit\config.json`), trong thư mục tài khoản máy của bạn. Có thể dùng API key thay mật khẩu (Bugzilla → Preferences → API Keys), nhưng link saved search cần đăng nhập bằng mật khẩu.

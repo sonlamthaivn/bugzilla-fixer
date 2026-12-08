@@ -18,7 +18,7 @@ Mỗi người cài trên máy mình và dùng tài khoản Bugzilla, agent AI c
   - **Codex** (`codex`): `npm install -g @openai/codex` (trên macOS, bản đi kèm ChatGPT.app cũng dùng được);
   - **Antigravity** (`agy`): cài theo hướng dẫn của Google.
 
-  Cài xong, chạy CLI đó một lần trong terminal để đăng nhập. Chọn engine trong *Tuỳ chọn nâng cao* khi tạo lượt; engine chưa cài hiện "(chưa cài)".
+  Cài xong, chạy CLI đó một lần trong terminal để đăng nhập. Chọn engine ở ô **Engine** khi tạo lượt; engine chưa cài hiện "(chưa cài)".
 - Tài khoản Bugzilla của bạn (xem *Đăng nhập Bugzilla*).
 
 Script `setup` kiểm tra tất cả những thứ trên, chỉ lệnh cài cái còn thiếu và chạy thử skill. Nó không cài gì và không đổi gì trên máy, trừ khi bạn bật *tự chạy* (xem dưới). Chạy lại bao nhiêu lần cũng được.
@@ -147,7 +147,9 @@ Bug đã chốt **Cần thông tin** (chưa gửi, đã gửi hay để sau) đ�
 
 ### Dán ảnh
 
-Các ô yêu cầu, trả lời và comment đều nhận ảnh: **⌘V** (ảnh chụp màn hình), kéo thả, hoặc *chọn ảnh…*. Ảnh lớn được thu nhỏ (cạnh dài tối đa 1600px, dưới ~900 KB). Ảnh trong yêu cầu và câu trả lời được đưa cho agent xem; ảnh trong comment gửi tester được đính kèm lên bug Bugzilla.
+Các ô yêu cầu, trả lời và comment đều nhận ảnh: dán bằng **⌘V** (Windows: **Ctrl+V**) sau khi chụp màn hình, kéo thả, hoặc *chọn ảnh…*. Ảnh lớn được thu nhỏ (cạnh dài tối đa 1600px, dưới ~900 KB). Ảnh trong yêu cầu và câu trả lời được đưa cho agent xem; ảnh trong comment gửi tester được đính kèm lên bug Bugzilla. Đó là những tệp duy nhất được đính kèm: agent không tự đính kèm được gì (xem *An toàn*).
+
+Bản nháp (comment đã sửa, ảnh đã dán) được giữ trong trình duyệt tới khi bug đã lên Bugzilla, nên nếu cập nhật Bugzilla bị lỗi, bạn chỉ cần bấm lại.
 
 ### Bộ nhớ
 
@@ -193,7 +195,7 @@ Trong lúc agent làm việc (lượt đang tải bug, sửa hoặc cập nhật
 Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa lên git). Muốn đổi thêm cổng, model, effort, chế độ quyền của agent, giới hạn chi phí mỗi vòng (`maxBudgetUsd`), v.v. thì sửa `config.json`, lấy `config.example.json` làm mẫu, rồi khởi động lại.
 
 - `bugzillaUrl` (mặc định `http://bugzilla.hayhay.one:8888`): Bugzilla mà trợ lý đăng nhập và nhận link bug. Đổi xong thì khởi động lại; trang đăng nhập hiện ra cho server mới (tài khoản được lưu riêng theo từng server).
-- `permissionMode: "auto"` (mặc định): lệnh trong danh sách cho phép chạy ngay, lệnh khác do bộ phân loại an toàn của Claude Code quyết định. Nếu agent hay bị từ chối lệnh cần thiết, thêm lệnh đó vào `allowedTools` hoặc đổi sang `acceptEdits`.
+- `permissionMode: "auto"` (mặc định): lệnh trong danh sách cho phép chạy ngay, lệnh khác do bộ phân loại an toàn của Claude Code quyết định. Nếu agent hay bị từ chối một lệnh cần thiết, thêm rule vào `engines.claude.allow`, ví dụ `"allow": ["Bash(npm run build:*)"]`: rule này được cộng thêm vào danh sách mặc định (còn đặt `allowedTools` thì thay cả danh sách). Muốn chặt hơn thì đổi sang `acceptEdits`: lệnh ngoài danh sách bị từ chối luôn.
 - **Codex**: chạy `codex exec --json` với sandbox `workspace-write` (sửa được repo game và thư mục làm việc của lượt, không có mạng). Đổi bằng `engines.codex.sandbox`. Codex chỉ báo số token, không báo chi phí USD.
 - **Antigravity**: chạy `agy -p` ở chế độ `auto` (`engines.antigravity.mode`, cũng là mặc định của agy): agy tự duyệt việc sửa file và các lệnh an toàn, còn lệnh sắp ra khỏi sandbox của agy thì một agent khác soát xét trước, giống `permissionMode: "auto"` của Claude. Lệnh khớp allow rule chạy ngay, không qua soát xét: đó là các mục `Bash(...)` trong `allowedTools` đổi thành `command(...)`, cộng với `engines.antigravity.allow`. Lệnh nào agy vẫn đòi duyệt thì khi chạy ngầm sẽ bị từ chối và **cả lượt dừng**: lượt báo "bị chặn lệnh" kèm nguyên văn lệnh đó. Nếu tin lệnh ấy, thêm rule vào `engines.antigravity.allow`, ví dụ `"allow": ["command(npm run build)"]` (cộng thêm vào danh sách mặc định, không thay nó), rồi bấm **Làm tiếp**. Muốn chặt hơn thì đặt `mode: "accept-edits"`: chỉ lệnh khớp allow rule mới chạy, và mọi lệnh trong chuỗi (`a && b | c`) đều phải khớp.
   - Chế độ auto do Google bật theo từng tài khoản. Với tài khoản chưa có auto, agy chạy chế độ default: app vẫn cho agent sửa file trong repo game và thư mục làm việc của lượt (rule `write_file`), nhưng chỉ chạy được lệnh trong allow list, và nhật ký lượt sẽ báo "chưa được Google bật chế độ auto". Log của agy cho từng lượt nằm ở `work/agy-<thời điểm>.log` trong thư mục của lượt, và bị xoá khi giải phóng lượt.
@@ -204,12 +206,14 @@ Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa l
 
 - Server chỉ nghe trên `127.0.0.1`: nó sửa repo trên máy và đăng comment lên Bugzilla bằng tài khoản của bạn. Nó cũng từ chối yêu cầu thay đổi đến từ trang web khác và yêu cầu mang tên host lạ, để một trang web bạn đang mở không thể tạo lượt hay cập nhật Bugzilla thay bạn. Mở giao diện bằng `http://127.0.0.1:4870` hoặc `http://localhost:4870`.
 - Mật khẩu Bugzilla chỉ được lưu trong `~/.config/bugzilla-kit/config.json` (Windows: `%USERPROFILE%\.config\bugzilla-kit\config.json`), chỉ tài khoản máy của bạn đọc được. Lúc đăng nhập, mật khẩu đi từ trình duyệt qua server tới script của skill (qua stdin, không nằm trên dòng lệnh); server không lưu và không trả mật khẩu qua API.
+- Mật khẩu không nằm trong URL nào: script đăng nhập bằng form của Bugzilla (mật khẩu ở trong thân request), rồi dùng phiên đăng nhập đó (token) cho các lệnh REST. Nhờ vậy log truy cập của server Bugzilla không ghi lại mật khẩu. Token được lưu cùng tài khoản; Bugzilla bỏ nó khi bạn đổi mật khẩu hoặc 30 ngày không dùng, lúc đó script tự đăng nhập lại. Đăng xuất thì token bị huỷ trên Bugzilla. Bugzilla của công ty chạy `http://` (không mã hoá), nên mật khẩu và token vẫn đi trên mạng ở dạng đọc được: tránh dùng qua Wi-Fi công cộng.
 - Agent được dặn không tự cập nhật Bugzilla và không commit; việc cập nhật do server làm bằng script của skill.
+- Tệp đính kèm chỉ có thể là ảnh bạn dán cho bug đó. Nếu agent ghi tệp khác vào `plan.json` (ví dụ do một bug report dụ nó), server bỏ tệp đó và ghi lại trong nhật ký lượt, còn script chỉ gửi tệp nằm trong thư mục ảnh của lượt.
 - Đừng đổi `host` trong `config.json` thành `0.0.0.0`: khi đó ai cùng mạng cũng dùng được tài khoản Bugzilla và agent trên máy bạn.
 
 ## Phát triển và giấy phép
 
-- `npm run dev`: tự khởi động lại khi sửa code server. `npm test`: chạy test (không tốn token, không đụng Bugzilla). `python3 skill/bugzilla-bugfix/scripts/selftest.py` (Windows: `py -3 …`): test của skill với một Bugzilla giả.
+- `npm run dev`: tự khởi động lại khi sửa code server. `npm test`: chạy test (không tốn token, không đụng Bugzilla). `python3 skill/bugzilla-bugfix/scripts/selftest.py` (Windows: `py -3 …`): test của skill với một Bugzilla giả. GitHub Actions chạy cả hai trên macOS, Windows và Linux mỗi lần push (`.github/workflows/test.yml`).
 - `AGENTS.md` mô tả cấu trúc code, cho người và cho agent sửa trợ lý.
 - Gặp lỗi hoặc muốn góp ý: mở issue, kèm vài dòng cuối trong cửa sổ chạy trợ lý (hoặc `data/server.log`). Đừng dán mật khẩu.
-- Giấy phép MIT (xem `LICENSE`). Font VT323 và Press Start 2P theo giấy phép SIL OFL (`public/fonts/`).
+- Giấy phép MIT (xem `LICENSE`). Font VT323 và Press Start 2P theo giấy phép SIL Open Font License 1.1, văn bản giấy phép nằm cạnh font trong `public/fonts/`. Press Start 2P là file gốc của tác giả, không chỉnh sửa (giấy phép của nó giữ tên font cho bản gốc).

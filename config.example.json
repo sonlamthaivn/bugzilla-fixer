@@ -1,7 +1,7 @@
 {
   "port": 4870,
   "bugzillaUrl": "http://bugzilla.hayhay.one:8888",
-  "projectRoots": ["~/Projects"],
+  "projectRoots": [],
   "engine": "claude",
   "autoApply": true,
   "testerVoice": true,
