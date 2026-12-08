@@ -709,7 +709,7 @@ function renderLogin() {
   const waiting = Boolean(pendingPrefill && String(pendingPrefill.link || "").trim());
   paint(`
     <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Đăng nhập Bugzilla</h1>
-      <div class="tag">Chào bạn! Mình là Trợ Lý Fix Bug.</div>
+      <div class="tag">Chào bạn! Mình là Bugzilla Fixer.</div>
       <p class="muted">Mình đọc bug và cập nhật trạng thái bằng chính tài khoản Bugzilla của bạn${server ? ` ở <code>${esc(server.replace(/^https?:\/\//, ""))}</code>` : ""}, nên bạn đăng nhập một lần trước nhé.</p></div></div></div>
     ${server ? `<form id="login" class="panel login-form">
       ${waiting ? `<p class="waiting">Đăng nhập lại xong, mình mở lại form <b>Sửa bug mới</b> như lúc nãy.</p>` : ""}

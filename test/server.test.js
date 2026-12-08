@@ -147,7 +147,7 @@ test("API: config, projects, create run, live events, answers, static UI", async
     assert.equal(run.status, "done");
 
     const page = await fetch(base + "/");
-    assert.match(await page.text(), /Trợ Lý Fix Bug/);
+    assert.match(await page.text(), /Bugzilla Fixer/);
     assert.equal((await fetch(base + "/../package.json")).status, 404);
   } finally {
     server.close();

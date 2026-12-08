@@ -273,7 +273,7 @@ export function start({ cfg = loadConfig(), open = false, browse = openBrowser, 
   });
   server.listen(cfg.port, cfg.host, () => {
     const url = `http://${host}:${server.address().port}`;
-    log(`Trợ Lý Fix Bug: ${url}  (Ctrl+C để dừng)`);
+    log(`Bugzilla Fixer: ${url}  (Ctrl+C để dừng)`);
     if (!fs.existsSync(path.join(cfg.skillDir, "scripts", "bugzilla.py"))) {
       log(`Không thấy skill tại ${cfg.skillDir} (đặt "skillDir" trong config.json).`);
     }

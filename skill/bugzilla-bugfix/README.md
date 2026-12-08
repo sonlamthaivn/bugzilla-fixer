@@ -1,6 +1,6 @@
 # bugzilla-bugfix: hướng dẫn sử dụng
 
-Skill này đi kèm Trợ Lý Fix Bug, trong thư mục `skill/bugzilla-bugfix` của repo. Giao diện web dùng thẳng thư mục này, bạn không cần cài gì thêm. Phần dưới dành cho ai muốn gọi skill ngay trong chat của Claude Code, Codex hoặc Antigravity, không qua giao diện.
+Skill này đi kèm Bugzilla Fixer, trong thư mục `skill/bugzilla-bugfix` của repo. Giao diện web dùng thẳng thư mục này, bạn không cần cài gì thêm. Phần dưới dành cho ai muốn gọi skill ngay trong chat của Claude Code, Codex hoặc Antigravity, không qua giao diện.
 
 ## Cài vào agent (tuỳ chọn)
 
@@ -62,7 +62,7 @@ Lỗi nặng (crash, treo, kẹt thao tác, mất tiến trình, mất tiền/v�
 
 - Cách gọi giống hệt: dán link Bugzilla và nói "xử lý các bug này", hoặc gõ `/bugzilla-bugfix <link>`.
 - Lần đầu, Antigravity sẽ hỏi quyền đọc thư mục skill (nằm ngoài repo game) và quyền chạy `python3 .../bugzilla.py`. Chọn cho phép luôn.
-- Muốn khỏi bị hỏi, thêm vào *Settings → General → Global Permissions* (app) hoặc `~/.gemini/antigravity-cli/settings.json` (CLI), với `<repo>` là đường dẫn tuyệt đối tới thư mục Trợ Lý Fix Bug:
+- Muốn khỏi bị hỏi, thêm vào *Settings → General → Global Permissions* (app) hoặc `~/.gemini/antigravity-cli/settings.json` (CLI), với `<repo>` là đường dẫn tuyệt đối tới thư mục Bugzilla Fixer:
 
 ```json
 { "permissions": { "allow": [
@@ -86,7 +86,7 @@ Lỗi nặng (crash, treo, kẹt thao tác, mất tiến trình, mất tiền/v�
 
 ## Game hoặc server mới
 
-Các lệnh dưới chạy ở thư mục repo Trợ Lý Fix Bug (`K=skill/bugzilla-bugfix/scripts/bugzilla.py`).
+Các lệnh dưới chạy ở thư mục repo Bugzilla Fixer (`K=skill/bugzilla-bugfix/scripts/bugzilla.py`).
 
 - Game mới: lần đầu skill sẽ hỏi repo nằm ở đâu, rồi tự lưu. Lưu tay: `python3 $K map set "<Tên product>" <đường-dẫn-repo> --branch <nhánh>`
 - Server hoặc tài khoản mới, đổi mật khẩu: `python3 $K config set-server <url> --login <email> --password <mật-khẩu>` (hoặc `--api-key <key>`)

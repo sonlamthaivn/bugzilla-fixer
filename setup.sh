@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Trợ Lý Fix Bug: kiểm tra máy (macOS, Linux) trước khi dùng. Chạy lại bao nhiêu lần cũng được.
+# Bugzilla Fixer: kiểm tra máy (macOS, Linux) trước khi dùng. Chạy lại bao nhiêu lần cũng được.
 #   ./setup.sh                 kiểm tra Node.js, Python, git, agent CLI và skill đi kèm
 #   ./setup.sh --autostart     (macOS) tự chạy trợ lý mỗi khi bạn đăng nhập máy
 #   ./setup.sh --no-autostart  bỏ tự chạy
 set -u
 cd "$(dirname "$0")" || exit 1
 ROOT="$(pwd -P)"
-LABEL="local.tro-ly-fix-bug"
+LABEL="local.bugzilla-fixer"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 case "${1:-}" in
@@ -24,7 +24,7 @@ note() { printf '  \033[33m•\033[0m %s\n' "$*"; }
 is_mac() { [ "$(uname -s)" = "Darwin" ]; }
 xml() { local s="${1//&/&amp;}"; s="${s//</&lt;}"; printf '%s' "${s//>/&gt;}"; }
 
-echo "Trợ Lý Fix Bug: kiểm tra máy"
+echo "Bugzilla Fixer: kiểm tra máy"
 
 if command -v node >/dev/null 2>&1; then
   major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"

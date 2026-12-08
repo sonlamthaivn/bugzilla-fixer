@@ -1,4 +1,4 @@
-# Trợ Lý Fix Bug
+# Bugzilla Fixer
 
 Giao diện web chạy trên máy bạn để xử lý bug Bugzilla bằng AI: dán link, chọn dự án, bấm một nút. Agent (Claude Code, Codex hoặc Antigravity, chạy bằng tài khoản của chính bạn) sửa những bug đã rõ trong repo game và cập nhật Bugzilla; bug nào cần thêm thông tin hoặc cần bạn quyết định sẽ hiện ra một trang để bạn trả lời từng bug, rồi agent sửa tiếp.
 
@@ -26,8 +26,8 @@ Script `setup` kiểm tra tất cả những thứ trên, chỉ lệnh cài cái
 ### macOS
 
 ```bash
-git clone <địa-chỉ-repo> tro-ly-fix-bug
-cd tro-ly-fix-bug
+git clone <địa-chỉ-repo> bugzilla-fixer
+cd bugzilla-fixer
 ./setup.sh
 ```
 
@@ -43,8 +43,8 @@ Trình duyệt tự mở `http://127.0.0.1:4870`. Đóng cửa sổ Terminal (ho
 Chưa có git thì cài trước: `winget install Git.Git`. Rồi trong PowerShell (hoặc Command Prompt):
 
 ```bat
-git clone <địa-chỉ-repo> tro-ly-fix-bug
-cd tro-ly-fix-bug
+git clone <địa-chỉ-repo> bugzilla-fixer
+cd bugzilla-fixer
 .\setup.cmd
 ```
 
@@ -72,7 +72,7 @@ Bấm đúp start.command / start.cmd (hoặc `npm run app`) khi trợ lý đang
 git pull
 ```
 
-rồi khởi động lại trợ lý: đóng cửa sổ của nó và mở lại. Nếu trợ lý đang tự chạy nền: trên macOS chạy `launchctl kickstart -k gui/$(id -u)/local.tro-ly-fix-bug`; trên Windows đóng cửa sổ thu nhỏ của nó rồi chạy `.\setup.cmd -Autostart` (setup mở lại trợ lý khi nó chưa chạy). Nên khởi động lại lúc không có lượt nào đang chạy: lượt đang chạy sẽ dừng, bấm **Làm tiếp** để chạy nốt.
+rồi khởi động lại trợ lý: đóng cửa sổ của nó và mở lại. Nếu trợ lý đang tự chạy nền: trên macOS chạy `launchctl kickstart -k gui/$(id -u)/local.bugzilla-fixer`; trên Windows đóng cửa sổ thu nhỏ của nó rồi chạy `.\setup.cmd -Autostart` (setup mở lại trợ lý khi nó chưa chạy). Nên khởi động lại lúc không có lượt nào đang chạy: lượt đang chạy sẽ dừng, bấm **Làm tiếp** để chạy nốt.
 
 Lượt chạy, ảnh và cài đặt nằm trong `data/` và `config.json` của thư mục trợ lý; `git pull` không đụng tới chúng.
 

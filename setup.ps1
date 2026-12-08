@@ -1,4 +1,4 @@
-﻿# Trợ Lý Fix Bug: kiểm tra máy Windows trước khi dùng. Chạy lại bao nhiêu lần cũng được.
+﻿# Bugzilla Fixer: kiểm tra máy Windows trước khi dùng. Chạy lại bao nhiêu lần cũng được.
 # Bấm đúp setup.cmd, hoặc trong cửa sổ lệnh:
 #   setup.cmd                kiểm tra Node.js, Python, git, agent CLI và skill đi kèm
 #   setup.cmd -Autostart     tự chạy trợ lý mỗi khi bạn đăng nhập Windows
@@ -26,7 +26,7 @@ function Agent($cmd, $name, $hint, [string[]]$places) {
   if ($bin) { Ok "${name}: $bin"; $script:agents++ } else { Note "$name chưa cài ($hint)" }
 }
 
-Write-Host 'Trợ Lý Fix Bug: kiểm tra máy'
+Write-Host 'Bugzilla Fixer: kiểm tra máy'
 
 $node = Which 'node'
 if ($node) {
@@ -78,7 +78,7 @@ if ($node) {
 $url = "http://127.0.0.1:$port"
 
 # Autostart: a shortcut in the Startup folder runs the server in a minimized window at sign-in.
-$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Tro Ly Fix Bug.lnk'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Bugzilla Fixer.lnk'
 if ($NoAutostart) {
   if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
   Ok 'Đã bỏ tự chạy khi đăng nhập. Trợ lý đang chạy (cửa sổ thu nhỏ) vẫn chạy tới khi bạn đóng cửa sổ đó.'
@@ -91,7 +91,7 @@ if ($NoAutostart) {
     $link.Arguments = '"' + (Join-Path $root 'server\index.js') + '"'
     $link.WorkingDirectory = $root
     $link.WindowStyle = 7
-    $link.Description = 'Trợ Lý Fix Bug'
+    $link.Description = 'Bugzilla Fixer'
     $link.Save()
     $listening = Get-NetTCPConnection -LocalPort ([int]$port) -State Listen -ErrorAction SilentlyContinue
     if (-not $listening) { Invoke-Item -LiteralPath $shortcut }
