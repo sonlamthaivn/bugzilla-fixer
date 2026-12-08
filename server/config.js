@@ -69,7 +69,12 @@ function defaults() {
         bin: firstExisting([localClaude, localClaude + ".exe"], "claude"),
         model: "",
         effort: "",
+        // auto: Claude's classifier lets safe actions through by itself; what it leaves to a person
+        // comes to the run page (Cho phép / Bỏ qua). "acceptEdits" or "manual": every command outside
+        // allowedTools comes there. A run with "Toàn quyền" skips all of it.
         permissionMode: "auto",
+        // false: nothing waits for you; what would need a person is refused and the agent goes on.
+        ask: true,
         allowedTools: DEFAULT_ALLOWED_TOOLS,
         // Your own rules, added to allowedTools (setting allowedTools replaces the whole list):
         // e.g. ["Bash(npm run build:*)"].
@@ -102,9 +107,12 @@ function defaults() {
         mode: "auto",
         allowedTools: DEFAULT_ALLOWED_TOOLS,
         dangerouslySkipPermissions: false,
+        // A command agy refuses ends its turn: the run goes on by itself in the same session, told to
+        // leave that command out, up to this many times per round; then it stops for you. 0 = stop at once.
+        autoSkip: 3,
       },
       // Offline stand-in that edits plan.json like an agent would; for trying the UI and for tests.
-      mock: { bin: process.execPath, script: path.join(ROOT, "tools/mock-agent.js") },
+      mock: { bin: process.execPath, script: path.join(ROOT, "tools/mock-agent.js"), autoSkip: 3 },
     },
   };
 }

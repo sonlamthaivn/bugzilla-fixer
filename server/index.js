@@ -244,6 +244,10 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
       if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/apply$/))) return send(res, 200, manager.view(await manager.apply(m[1], await readBody(req))));
       if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/bugs\/(\d+)\/apply$/))) return send(res, 200, await manager.applyBug(m[1], m[2], await readBody(req)));
       if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/cancel$/))) return send(res, 200, manager.view(manager.cancel(m[1])));
+      if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/approvals$/))) {
+        const body = await readBody(req);
+        return send(res, 200, manager.view(manager.decide(m[1], body.id, body.allow)));
+      }
       if ((m = route("POST", /^\/api\/runs\/([\w-]+)\/continue$/))) {
         const body = await readBody(req);
         const result = await manager.continueRun(m[1], body);

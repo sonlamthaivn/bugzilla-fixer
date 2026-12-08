@@ -156,6 +156,10 @@ test("API: config, projects, create run, live events, answers, static UI", async
       await new Promise(r => setTimeout(r, 25));
     }
     assert.equal(run.status, "waiting");
+    assert.deepEqual([run.options.fullAccess, (run.approvals || []).length], [false, 0]);
+    const late = await json(`/api/runs/${id}/approvals`, { id: "req-1", allow: true });
+    assert.equal(late.status, 409, "no request waits once the turn is over");
+    assert.match(late.body.error, /không còn chờ/);
     assert.equal((await json(`/api/runs/${id}/answers`, { answers: {} })).status, 400);
     assert.equal((await json(`/api/runs/${id}/answers`, { answers: { 101: { mode: "answer", text: "ok" }, 102: { mode: "skip" } } })).status, 200);
     for (let i = 0; i < 200 && run.status !== "done"; i++) {

@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   parseStreamLine, buildClaudeArgs, buildCodexArgs, createCodexParser,
-  buildAntigravityArgs, createAntigravityParser, antigravityAllowRules, antigravityModeFromLog, createEngines,
+  buildAntigravityArgs, createAntigravityParser, antigravityAllowRules, antigravityModeFromLog, createEngines, SKIPPED,
 } from "../server/engines.js";
 import { loadConfig, DEFAULT_ALLOWED_TOOLS } from "../server/config.js";
 
@@ -44,6 +47,71 @@ test("claude arguments: headless stream, resume, extra dirs, allowed tools last"
 });
 
 const lines = msgs => msgs.map(m => JSON.stringify(m));
+
+test("claude permission requests: asked of the host, or not at all with full access", () => {
+  const ask = { permissionMode: "auto", allowedTools: ["Read"] };
+  const asking = buildClaudeArgs(ask);
+  assert.equal(asking[asking.indexOf("--permission-mode") + 1], "auto");
+  assert.equal(asking[asking.indexOf("--input-format") + 1], "stream-json");
+  assert.ok(asking.includes("--permission-prompt-tool=stdio"));
+  assert.ok(!asking.includes("--dangerously-skip-permissions"));
+  const quiet = buildClaudeArgs({ ...ask, ask: false });
+  assert.ok(!quiet.includes("--input-format") && !quiet.includes("--permission-prompt-tool=stdio"));
+  assert.equal(quiet[quiet.indexOf("--permission-mode") + 1], "auto");
+  const full = buildClaudeArgs(ask, { fullAccess: true });
+  assert.ok(full.includes("--dangerously-skip-permissions"));
+  for (const flag of ["--permission-mode", "--input-format", "--permission-prompt-tool=stdio"]) assert.ok(!full.includes(flag), flag);
+
+  const request = parseStreamLine(JSON.stringify({ type: "control_request", request_id: "r1", request: {
+    subtype: "can_use_tool", tool_name: "Bash", display_name: "Bash", input: { command: "npm run build", description: "Build" },
+    decision_reason: "\u001b[1mneeds\u001b[0m a person", tool_use_id: "t1" } }));
+  assert.deepEqual(request, [{ kind: "approval", requestId: "r1", tool: "Bash", input: { command: "npm run build", description: "Build" }, text: "npm run build", reason: "needs a person" }]);
+  const [edit] = parseStreamLine(JSON.stringify({ type: "control_request", request_id: 7, request: { subtype: "can_use_tool", tool_name: "Write", input: { file_path: "/repo/a.js", content: "x" } } }));
+  assert.deepEqual([edit.requestId, edit.tool, edit.text, edit.reason], ["7", "Write", "/repo/a.js", ""]);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: "control_cancel_request", request_id: "r1" })), [{ kind: "approval-cancel", requestId: "r1" }]);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: "control_request", request_id: "r2", request: { subtype: "hook_callback" } })),
+    [{ kind: "control", requestId: "r2", subtype: "hook_callback" }]);
+});
+
+test("full access: codex without sandbox or approvals, agy without permission checks", () => {
+  const codex = buildCodexArgs({ sandbox: "workspace-write" }, { writableDirs: ["/work"], fullAccess: true });
+  assert.ok(codex.includes("--dangerously-bypass-approvals-and-sandbox"));
+  assert.ok(!codex.some(a => a.startsWith("sandbox_")));
+  const resumed = buildCodexArgs({}, { resume: "t1", fullAccess: true });
+  assert.deepEqual(resumed.slice(0, 2), ["exec", "resume"]);
+  assert.ok(resumed.includes("--dangerously-bypass-approvals-and-sandbox"));
+  assert.deepEqual(resumed.slice(-2), ["t1", "-"]);
+  assert.ok(buildAntigravityArgs({ mode: "auto" }, { prompt: "p", fullAccess: true }).includes("--dangerously-skip-permissions"));
+  assert.ok(!buildAntigravityArgs({ mode: "auto" }, { prompt: "p" }).includes("--dangerously-skip-permissions"));
+});
+
+test("a permission request is answered once: by the handler, or refused when there is none", async () => {
+  const cfg = loadConfig({ settingsFile: path.join(os.tmpdir(), "bugzilla-fixer-none.json") });
+  const engines = createEngines(cfg);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "bugzilla-fixer-engine-"));
+  const prepare = () => {
+    fs.writeFileSync(path.join(work, "plan.json"), JSON.stringify({ bugs: { 1: { action: "" } } }));
+    fs.writeFileSync(path.join(work, "mock-ask"), "npm test");
+  };
+  try {
+    prepare();
+    const seen = [];
+    const events = [];
+    const res = await engines.run("mock", { cwd: work, workDir: work, prompt: `work dir: ${work}`, onEvent: e => events.push(e.kind),
+      onApproval: (request, answer) => { seen.push(request.text); assert.equal(answer(true), true); assert.equal(answer(false), false, "only the first answer counts"); } });
+    assert.equal(res.code, 0);
+    assert.deepEqual(seen, ["npm test"]);
+    assert.ok(!events.includes("approval"), "requests go to onApproval, not to the log");
+    assert.ok(events.includes("result"));
+    prepare();
+    await engines.run("mock", { cwd: work, workDir: work, prompt: `work dir: ${work}` });
+    assert.equal(fs.readFileSync(path.join(work, "mock-approvals.txt"), "utf8"), "allow\ndeny\n");
+    assert.match(SKIPPED, /skipped/);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 
 test("codex arguments: exec --json, sandbox via -c, resume id, prompt on stdin", () => {
   const args = buildCodexArgs({ model: "gpt-5", effort: "max", sandbox: "workspace-write" }, { writableDirs: ["/work"] });

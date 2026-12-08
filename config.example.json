@@ -12,6 +12,7 @@
       "model": "",
       "effort": "",
       "permissionMode": "auto",
+      "ask": true,
       "maxBudgetUsd": null
     },
     "codex": {
@@ -22,7 +23,8 @@
     "antigravity": {
       "model": "",
       "effort": "",
-      "mode": "auto"
+      "mode": "auto",
+      "autoSkip": 3
     }
   }
 }

@@ -300,6 +300,7 @@ function projectCounts(p) {
     p.waiting ? `<span class="badge waiting" title="${p.waiting} bug chờ bạn trả lời">${p.waiting} hỏi</span>` : "",
     p.pendingApply ? `<span class="badge review" title="${p.pendingApply} bug chờ chuyển trạng thái trên Bugzilla">${p.pendingApply} chuyển</span>` : "",
     p.holds ? `<span class="badge needinfo" title="${p.holds} bug NeedInfo chưa gửi cho tester">${p.holds} NI</span>` : "",
+    p.approvals ? `<span class="badge waiting" title="Agent xin phép ${p.approvals} việc, chờ bạn Cho phép hoặc Bỏ qua">${p.approvals} xin phép</span>` : "",
   ].join("");
 }
 
@@ -307,7 +308,7 @@ function runLink(r) {
   const active = view.name === "run" && view.id === r.id;
   return `<li><a class="run-link ${active ? "active" : ""}" href="#/run/${esc(r.id)}">
     <span class="when">${esc(fmtTime(r.createdAt))} · ${esc(shortLink(r.link))}</span>
-    ${statusBadge(r.status)}</a></li>`;
+    ${statusBadge(r.status)}${r.approvals ? badge("waiting", "xin phép") : ""}</a></li>`;
 }
 
 function renderSidebar() {
@@ -415,6 +416,7 @@ function projectCard(p) {
     <div class="muted small path">${esc(p.path)}</div>
     <div class="stats">
       <span><b>${p.bugs}</b> bug</span><span><b>${p.runs}</b> lượt</span>
+      ${p.approvals ? `<span class="warn-text"><b>${p.approvals}</b> agent xin phép</span>` : ""}
       ${p.waiting ? `<span class="warn-text"><b>${p.waiting}</b> chờ bạn trả lời</span>` : ""}
       ${p.pendingApply ? `<span class="warn-text"><b>${p.pendingApply}</b> chờ chuyển trạng thái</span>` : ""}
       ${p.holds ? `<span class="warn-text"><b>${p.holds}</b> NeedInfo chưa gửi</span>` : ""}
@@ -435,7 +437,9 @@ function renderHome() {
   const sum = key => o.projects.reduce((n, p) => n + (Number(p[key]) || 0), 0);
   const running = o.projects.filter(p => p.active).length;
   const waiting = sum("waiting") + sum("pendingApply");
-  const [mode, title] = waiting ? ["wait", cap(`${hey()}${waiting} bug đang chờ bạn quyết định!`)]
+  const asks = sum("approvals");
+  const [mode, title] = asks ? ["wait", cap(`${hey()}agent đang chờ bạn cho phép ${asks} việc!`)]
+    : waiting ? ["wait", cap(`${hey()}${waiting} bug đang chờ bạn quyết định!`)]
     : running ? ["fix", `Mình đang sửa bug ở ${running} dự án…`] : ["idle", `Chào ${who()}, hôm nay sửa bug nào?`];
   paint(`
     ${hero(mode, title, `${o.projects.length} dự án · ${s.runs} lượt chạy · ${sum("bugs")} bug đã qua tay trợ lý`, `
@@ -521,7 +525,7 @@ function renderProject(p) {
         ${p.runs.map(r => `<tr>
           <td class="nowrap"><a href="#/run/${esc(r.id)}">${esc(fmtTime(r.createdAt))}</a></td>
           <td>${esc(shortLink(r.link))}</td>
-          <td>${statusBadge(r.status)}${r.autoApply ? "" : `<div class="sub">không tự chuyển trạng thái</div>`}${r.testerVoice ? "" : `<div class="sub">comment chỉ có nội dung</div>`}</td>
+          <td>${statusBadge(r.status)}${r.approvals ? `<div class="sub warn-text">${r.approvals} việc xin phép</div>` : ""}${r.autoApply ? "" : `<div class="sub">không tự chuyển trạng thái</div>`}${r.testerVoice ? "" : `<div class="sub">comment chỉ có nội dung</div>`}${r.fullAccess ? `<div class="sub danger-text">toàn quyền</div>` : ""}</td>
           <td>${r.bugCount}${r.held ? `<div class="sub">${r.held} đang giữ</div>` : ""}</td>
           <td class="nowrap">${esc(usage(r))}</td>
           <td class="nowrap">${esc(fmtSize(r.size))}${r.compactedAt ? `<div class="sub">đã giải phóng</div>` : ""}</td>
@@ -552,6 +556,7 @@ function renderNew(prefill = {}) {
   const defaults = info[selected] || config;
   const autoApply = prefill.autoApply ?? config.autoApply;
   const testerVoice = prefill.testerVoice ?? config.testerVoice ?? true;
+  const fullAccess = prefill.fullAccess === true; // never on by default, nor carried by Chạy lại
   paint(`
     <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Sửa bug mới</h1>
       <div class="tag">Bạn dán link, mình lo phần còn lại.</div>
@@ -581,6 +586,7 @@ function renderNew(prefill = {}) {
           <small>Comment có câu chào gọi tên người tạo bug trước nội dung và câu cảm ơn sau nội dung, ví dụ: “Chào Linh, mình đã sửa lỗi này: … Nhờ Linh kiểm tra lại giúp nhé.”
           Bỏ chọn: comment chỉ có nội dung.</small></span>
       </label>
+      ${fullAccessToggle(fullAccess, true)}
       <div class="row agent-row">
         <label class="field"><span class="label">Engine</span><select name="engine">${engineOptions(selected)}</select></label>
         <div class="field"><span class="label">Model <button type="button" class="linkish small" data-do="refresh-models" title="Hỏi lại CLI danh sách model">↻ tải lại</button></span>
@@ -596,6 +602,20 @@ function renderNew(prefill = {}) {
   const form = main.querySelector("#new-run");
   setAgentFields(form, selected, prefill.model ?? defaults.model ?? "", prefill.effort ?? defaults.effort ?? "");
   bindAgentFields(form);
+}
+
+// "Toàn quyền" (a run's fullAccess): what each agent may do without asking, on and off. full: the
+// new-run form's long text; the continue form points back to it.
+function fullAccessToggle(checked, full) {
+  return `<label class="toggle risky">
+        <input type="checkbox" name="fullAccess" ${checked ? "checked" : ""}>
+        <span><b>Toàn quyền: agent chạy mọi lệnh, không hỏi</b>
+          <small>${full
+            ? `Không chọn (nên dùng): Claude Code hỏi bạn ngay trên trang lượt chạy trước việc cần duyệt (nút Cho phép / Bỏ qua); Codex chạy trong sandbox, lệnh bị chặn thì bỏ qua và làm tiếp; Antigravity bị chặn lệnh thì mình tự cho agent làm tiếp, bỏ qua lệnh đó.
+          Chọn: không sandbox, không hỏi gì: agent đọc, sửa, xoá file và chạy lệnh (cả lệnh dùng mạng) trên máy bạn với quyền của bạn. Chỉ bật với repo bạn tin.`
+            : "Không sandbox, không hỏi gì (giải thích ở trang Sửa bug mới). Chỉ bật với repo bạn tin."}</small>
+          <small class="risky-on">Lượt này agent có toàn quyền trên máy bạn: xem kỹ git diff trước khi commit nhé.</small></span>
+      </label>`;
 }
 
 const engineOptions = selected => (config.engines || []).map(e => {
@@ -684,6 +704,7 @@ async function submitNewRun(form) {
     const run = await api("/runs", { method: "POST", body: {
       link: data.get("link"), project: data.get("project"), request: data.get("request"), images: imagesOf("new:request"),
       engine: data.get("engine"), model: currentModel(form), effort: data.get("effort") || "", autoApply: data.get("autoApply") === "on", testerVoice: data.get("testerVoice") === "on",
+      fullAccess: data.get("fullAccess") === "on",
     } });
     drafts.clear("new:request");
     location.hash = "#/run/" + run.id;
@@ -691,7 +712,8 @@ async function submitNewRun(form) {
     if (error.status === 401) {
       // Signed out meanwhile (in another tab, say): sign in, then this form comes back as it was.
       pendingPrefill = { link: data.get("link"), project: data.get("project"), engine: data.get("engine"), model: currentModel(form),
-        effort: data.get("effort") || "", autoApply: data.get("autoApply") === "on", testerVoice: data.get("testerVoice") === "on" };
+        effort: data.get("effort") || "", autoApply: data.get("autoApply") === "on", testerVoice: data.get("testerVoice") === "on",
+        fullAccess: data.get("fullAccess") === "on" };
       config.account = account = null;
       renderAccount();
       route();
@@ -870,11 +892,12 @@ const RUN_SCENES = {
 
 // needYou: bugs waiting for the user (questions, or decisions not on Bugzilla yet).
 function runHero(run, needYou) {
-  const [mode, line] = RUN_SCENES[run.status] || ["idle", () => STATUS[run.status] || run.status];
+  const asks = run.status === "fixing" ? (run.approvals || []).length : 0;
+  const [mode, line] = asks ? ["wait", () => cap(`${hey()}agent đang xin phép bạn!`)] : RUN_SCENES[run.status] || ["idle", () => STATUS[run.status] || run.status];
   const title = line();
   const total = run.bugs.length;
   const left = run.bugs.filter(b => !b.action).length;
-  const sub = {
+  const sub = asks ? `${asks} việc chờ bạn bấm Cho phép hoặc Bỏ qua ngay bên dưới` : {
     fetching: "Kéo bug, comment, ảnh và video đính kèm",
     fixing: `Vòng ${run.round || 1} · ${engineLabel(run.options.engine)}${run.options.model ? " · " + run.options.model : ""}`,
     applying: "Chuyển trạng thái và gửi comment cho tester",
@@ -911,6 +934,25 @@ function questionCard(run, bug) {
         ${imgField(base + ":comment", `<textarea rows="4" data-draft="${esc(base)}:comment">${esc(drafts.get(base + ":comment", (bug.hold && bug.hold.comment) || bug.comment))}</textarea>`)}</div>
         <small class="muted" data-for="skip" ${mode === "skip" ? "" : "hidden"}>Bug chuyển sang mục <b>NeedInfo chưa gửi</b>: vẫn gửi được cho tester bất cứ lúc nào, và mình không động vào nó ở lượt sau cho tới khi có thông tin mới.</small>` : ""}
     </div>`;
+}
+
+// ---- the agent's permission requests: Claude Code asks before what its mode leaves to a person ----
+
+function approvalsPanel(run) {
+  const list = run.approvals || [];
+  if (!list.length) return "";
+  return `<section class="panel attention approvals">
+    <h3>Agent xin phép (${list.length})</h3>
+    <p class="muted">Agent đang dừng chờ bạn. <b>Cho phép</b>: làm đúng việc này, một lần. <b>Bỏ qua</b>: agent không làm việc này, làm tiếp phần còn lại và ghi lại trong tóm tắt.</p>
+    ${list.map(a => `<div class="approval">
+      <div class="approval-head"><b>${esc(a.tool)}</b>${a.reason ? `<span class="muted">${esc(a.reason)}</span>` : ""}</div>
+      <pre class="approval-text">${esc(a.text)}</pre>
+      <div class="actions">
+        <button class="button" data-do="approve" data-id="${esc(a.id)}">Cho phép</button>
+        <button class="button ghost" data-do="skip-approval" data-id="${esc(a.id)}">Bỏ qua</button>
+      </div>
+    </div>`).join("")}
+  </section>`;
 }
 
 // ---- continue after the agent stopped (out of tokens, error, cancel, restart) -------------------
@@ -960,6 +1002,7 @@ function continuePanel(run) {
     <p class="context-hint">${esc(CONTEXT_TEXT[contextMode(run, engine)])}</p>
     <div class="field"><span class="label">Lệnh cho agent (prompt)</span>
       ${imgField(field, `<textarea rows="3" data-draft="${esc(field)}">${esc(drafts.get(field, r.text))}</textarea>`)}</div>
+    ${fullAccessToggle(drafts.get(field + ":full", Boolean(run.options.fullAccess)), false)}
     <details class="preview" ${keepOpen("preview-" + run.id)}><summary>Xem prompt đầy đủ sẽ gửi</summary>
       <pre class="prompt-preview">…</pre></details>
     <div class="actions"><button class="button" type="submit">Làm tiếp</button></div>
@@ -992,6 +1035,7 @@ function bindContinue(run) {
   };
   setAgentFields(form, form.dataset.engine, form.dataset.model, form.dataset.effort);
   bindAgentFields(form, changed);
+  form.fullAccess.addEventListener("change", () => drafts.set(field + ":full", form.fullAccess.checked));
   details.addEventListener("toggle", preview);
   form.querySelector(`textarea[data-draft="${CSS.escape(field)}"]`).addEventListener("input", preview);
   preview();
@@ -1003,6 +1047,7 @@ async function submitContinue(form, run) {
   await withBusy(button, async () => {
     await api(`/runs/${run.id}/continue`, { method: "POST", body: {
       engine: form.engine.value, model: currentModel(form), effort: form.effort.value || "", text: fieldText(field), images: imagesOf(field),
+      fullAccess: form.fullAccess.checked,
     } });
     drafts.clear(field);
     toast(`OK! Mình làm tiếp với ${engineLabel(form.engine.value)}${currentModel(form) ? " · " + currentModel(form) : ""}.`, "ok");
@@ -1059,7 +1104,8 @@ function renderRun(run) {
   const skipped = (run.skipped || []).filter(s => !s.runId);
   const counts = run.bugs.reduce((acc, b) => { acc[b.action || ""] = (acc[b.action || ""] || 0) + 1; return acc; }, {});
   const meta = [fmtTime(run.createdAt), engineLabel(run.options.engine), run.options.model, usage(run), fmtSize(run.size),
-    run.compactedAt ? "đã giải phóng" : "", manual ? "không tự chuyển trạng thái" : "", run.options.testerVoice === false ? "comment chỉ có nội dung" : ""].filter(Boolean).join(" · ");
+    run.compactedAt ? "đã giải phóng" : "", manual ? "không tự chuyển trạng thái" : "", run.options.testerVoice === false ? "comment chỉ có nội dung" : "",
+    run.options.fullAccess ? "toàn quyền" : ""].filter(Boolean).join(" · ");
   paint(`
     <nav class="crumbs"><a href="#/">Tổng quan</a> › ${run.project ? `<a href="#/project/${esc(run.key)}">${esc(run.project.name)}</a>` : "<span>Chưa rõ dự án</span>"} › <span>Lượt ${esc(fmtTime(run.createdAt))}</span></nav>
     <div class="page-head">
@@ -1075,6 +1121,7 @@ function renderRun(run) {
     </div>
     ${runHero(run, run.status === "waiting" ? questions.length : pending.length)}
     ${turnsLine(run)}
+    ${approvalsPanel(run)}
     ${active || gamePlaying() ? gamePanel() : ""}
     ${run.error ? `<div class="panel error-box">${esc(run.error)}</div>` : ""}
     ${continuePanel(run)}
@@ -1117,6 +1164,7 @@ function openRun(id) {
   main.innerHTML = loading();
   source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
   let lastStatus = null; // status seen on this page: a change while watching gets a reaction
+  let lastAsks = 0; // permission requests seen: a new one gets a toast
   source.addEventListener("state", event => {
     const run = JSON.parse(event.data);
     if (view.name !== "run" || view.id !== run.id) return;
@@ -1125,6 +1173,9 @@ function openRun(id) {
       else if (run.status === "waiting") toast(cap(`${hey()}cần bạn trả lời vài bug.`));
       else if (run.status === "review") toast(cap(`${hey()}bạn duyệt rồi cho chuyển trạng thái nhé.`));
     }
+    const asks = run.approvals || [];
+    if (lastStatus !== null && asks.length > lastAsks) toast(cap(`${hey()}agent xin phép ${asks.at(-1).tool}: bạn bấm Cho phép hoặc Bỏ qua ở đầu trang nhé.`));
+    lastAsks = asks.length;
     lastStatus = run.status;
     current = run;
     if (view.key !== run.key) { view.key = run.key; renderSidebar(); }
@@ -1174,8 +1225,24 @@ async function perform(action, el) {
   const run = view.name === "run" ? current : null;
   const d = el.dataset;
   switch (action) {
-    case "rerun":
-      return navigateNew({ link: run.link, project: projectInput(run.project), request: run.request, ...run.options });
+    case "rerun": {
+      const options = { ...run.options };
+      delete options.fullAccess; // Toàn quyền is chosen again for each run
+      return navigateNew({ link: run.link, project: projectInput(run.project), request: run.request, ...options });
+    }
+    case "approve":
+    case "skip-approval": {
+      const buttons = [...el.closest(".approval").querySelectorAll("button")];
+      buttons.forEach(b => { b.disabled = true; });
+      return withBusy(el, async () => {
+        try {
+          await api(`/runs/${run.id}/approvals`, { method: "POST", body: { id: d.id, allow: action === "approve" } });
+        } catch (error) {
+          buttons.forEach(b => { b.disabled = false; });
+          throw error;
+        }
+      });
+    }
     case "new-run":
       return navigateNew({ project: projectInput(projectData) });
     case "rerun-last":
@@ -1371,9 +1438,14 @@ function gameNote(o) {
   const running = o.projects.filter(p => p.active).length;
   const asking = o.projects.filter(p => p.waiting || p.pendingApply);
   const count = asking.reduce((n, p) => n + (p.waiting || 0) + (p.pendingApply || 0), 0);
-  const parts = [running ? `mình đang sửa bug ở ${running} dự án` : "", count ? `${count} bug chờ bạn quyết định` : ""].filter(Boolean);
+  // The agent waiting for a permission comes first: its run cannot go on until the user answers.
+  const asks = o.projects.reduce((n, p) => n + (p.approvals || 0), 0);
+  const askRun = asks ? o.projects.flatMap(p => p.recent).find(r => r.approvals) : null;
+  const parts = [asks ? `agent chờ bạn cho phép ${asks} việc` : "", running ? `mình đang sửa bug ở ${running} dự án` : "",
+    count ? `${count} bug chờ bạn quyết định` : ""].filter(Boolean);
   if (!parts.length) return {};
-  return { text: `${cap(parts.join(" · "))}.`, href: count ? `#/project/${asking[0].key}` : "", label: "Xem ngay" };
+  const href = askRun ? `#/run/${askRun.id}` : count ? `#/project/${asking[0].key}` : "";
+  return { text: `${cap(parts.join(" · "))}.`, href, label: "Xem ngay" };
 }
 
 async function refreshAll() {

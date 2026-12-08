@@ -535,6 +535,7 @@ test("out of tokens: the run says so, then goes on with another engine and model
 
 test("a command refused in headless mode stops the run, names the command and can be continued", async () => {
   const { cfg, kit, engines, calls } = setup();
+  cfg.engines.mock.autoSkip = 0; // stop at once, as before auto-skipping
   const refused = 'cd /repo && echo "---" && find src -type f | sort';
   // What the antigravity parser hands over when agy refuses a command and ends the turn.
   const denying = { ...engines, run: async (name, opts) => {
@@ -549,7 +550,7 @@ test("a command refused in headless mode stops the run, names the command and ca
   assert.equal(state.stopped.reason, "denied");
   assert.match(state.error, /bị chặn giữa chừng/);
   assert.ok(state.error.includes(refused), state.error);
-  assert.match(state.error, /engines\.mock\.allow/);
+  assert.match(state.error, /engines\.mock\.allow[^]*hoặc chọn Toàn quyền/);
   assert.deepEqual(state.turns.map(t => t.outcome), ["denied"]);
   assert.ok(!state.log.some(e => /hoàn tất/.test(e.text)), "never reported as done");
   assert.deepEqual(calls.apply, []);
@@ -557,6 +558,123 @@ test("a command refused in headless mode stops the run, names the command and ca
   const next = await manager.continueRun(run.id, { engine: "mock", dryRun: true });
   assert.equal(next.mode, "resume");
   assert.match(next.prompt, /stopped before it finished \(a command was refused/);
+});
+
+test("a turn ended on a refused command goes on by itself in the same session, without that command", async () => {
+  const { cfg, kit, engines, flags, calls } = setup();
+  const spy = spyEngines(engines);
+  const manager = createRunManager({ cfg, kit, engines: spy.engines });
+  flags.deny = "2 npm run build";
+  const run = await manager.create({ link: "101", project: "Game" });
+  await waitFor(settled(manager, run.id), "settled");
+  const state = manager.get(run.id);
+  assert.equal(state.status, "waiting");
+  assert.equal(state.error, "");
+  assert.ok(!state.stopped);
+  assert.deepEqual(state.turns.map(t => [t.kind, t.outcome]), [["first", "denied"], ["skip", "denied"], ["skip", "ok"]]);
+  assert.deepEqual(spy.seen.map(s => s.resume), [null, state.turns[0].sessionId, state.turns[1].sessionId], "each skip turn resumes the session");
+  assert.ok(state.log.some(e => /bị chặn lệnh: npm run build\. Mình cho agent làm tiếp, bỏ qua lệnh đó \(lần 1\/3\)/.test(e.text)));
+  assert.ok(state.log.some(e => /\(lần 2\/3\)/.test(e.text)));
+  assert.match(prompts(state), /Your last command was refused, which ended your turn: npm run build\.[^]*Do not run it again/);
+  assert.deepEqual(calls.apply, [["103"]], "the decisions of the turn that finished go out as usual");
+
+  // Past the cap the run stops for the user, saying how many it skipped.
+  cfg.engines.mock.autoSkip = 1;
+  flags.deny = "3 npm test";
+  const capped = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => manager.get(capped.id).status === "error", "stopped");
+  const stopped = manager.get(capped.id);
+  assert.equal(stopped.stopped.reason, "denied");
+  assert.match(stopped.error, /npm test[^]*\(Mình đã tự bỏ qua 1 lệnh bị chặn trước đó\.\)$/);
+  assert.deepEqual(stopped.turns.map(t => [t.kind, t.outcome]), [["first", "denied"], ["skip", "denied"]]);
+});
+
+test("Claude's permission requests wait on the run page: Cho phép runs the call, Bỏ qua refuses it", async () => {
+  const { cfg, kit, engines, flags } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  flags.ask = "npm run build";
+  const run = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => (manager.get(run.id).approvals || []).length === 1, "a request");
+  let state = manager.get(run.id);
+  assert.equal(state.status, "fixing", "the agent waits, the run is still at work");
+  const [request] = state.approvals;
+  assert.deepEqual([request.tool, request.text, request.reason], ["Bash", "npm run build", "mock: needs approval"]);
+  assert.ok(state.log.some(e => /Agent xin phép Bash: npm run build · chờ bạn duyệt\./.test(e.text)));
+  assert.equal(manager.list().find(r => r.id === run.id).approvals, 1);
+  assert.equal(manager.view(state).approvals.length, 1);
+  assert.throws(() => manager.decide(run.id, "nope", true), e => e.status === 409);
+  manager.decide(run.id, request.id, true);
+  assert.deepEqual(manager.get(run.id).approvals, []);
+  assert.throws(() => manager.decide(run.id, request.id, true), e => e.status === 409, "answered once");
+  await waitFor(settled(manager, run.id), "settled");
+  state = manager.get(run.id);
+  assert.equal(state.status, "waiting");
+  assert.equal(fs.readFileSync(path.join(state.workDir, "mock-approvals.txt"), "utf8"), "allow\n");
+  assert.ok(state.log.some(e => /Bạn cho phép Bash: npm run build/.test(e.text)));
+  assert.match(fs.readFileSync(path.join(state.workDir, "mock-args.txt"), "utf8"), /--input-format stream-json/);
+
+  const other = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => (manager.get(other.id).approvals || []).length === 1, "another request");
+  manager.decide(other.id, manager.get(other.id).approvals[0].id, false);
+  await waitFor(settled(manager, other.id), "settled");
+  assert.equal(fs.readFileSync(path.join(manager.get(other.id).workDir, "mock-approvals.txt"), "utf8"), "deny\n");
+  assert.ok(manager.get(other.id).log.some(e => /Bạn bỏ qua Bash: npm run build/.test(e.text)));
+  assert.equal(manager.get(other.id).status, "waiting", "a skipped call does not stop the run");
+});
+
+test("a cancelled run drops its requests; Claude set not to ask refuses them itself", async () => {
+  const { cfg, kit, engines, flags } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  flags.ask = "npm run build";
+  const run = await manager.create({ link: "101", project: "Game" });
+  await waitFor(() => (manager.get(run.id).approvals || []).length === 1, "a request");
+  const id = manager.get(run.id).approvals[0].id;
+  manager.cancel(run.id);
+  assert.deepEqual(manager.get(run.id).approvals, []);
+  assert.throws(() => manager.decide(run.id, id, true), e => e.status === 409);
+
+  cfg.engines.mock.ask = false;
+  const quiet = await manager.create({ link: "101", project: "Game" });
+  await waitFor(settled(manager, quiet.id), "settled");
+  const state = manager.get(quiet.id);
+  assert.equal(state.status, "waiting");
+  assert.equal(fs.readFileSync(path.join(state.workDir, "mock-approvals.txt"), "utf8"), "refused\n");
+  assert.doesNotMatch(fs.readFileSync(path.join(state.workDir, "mock-args.txt"), "utf8"), /--input-format/);
+});
+
+test("Toàn quyền: the agent asks nothing, the run and its turns say so, and Làm tiếp can turn it off", async () => {
+  const { cfg, kit, engines, flags } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  flags.ask = "npm run build";
+  const run = await manager.create({ link: "101", project: "Game", fullAccess: true });
+  await waitFor(settled(manager, run.id), "settled");
+  let state = manager.get(run.id);
+  assert.equal(state.status, "waiting");
+  assert.equal(state.options.fullAccess, true);
+  assert.equal(state.turns[0].fullAccess, true);
+  assert.equal(manager.list().find(r => r.id === run.id).fullAccess, true);
+  assert.equal(fs.readFileSync(path.join(state.workDir, "mock-approvals.txt"), "utf8"), "full\n");
+  const args = fs.readFileSync(path.join(state.workDir, "mock-args.txt"), "utf8");
+  assert.match(args, /--dangerously-skip-permissions/);
+  assert.doesNotMatch(args, /--input-format/);
+  assert.ok(state.log.some(e => /Toàn quyền: agent không hỏi gì\./.test(e.text)));
+
+  // Only true turns it on; Làm tiếp keeps it unless the form says otherwise.
+  flags.ask = "";
+  const plain = await manager.create({ link: "101", project: "Game", fullAccess: "yes" });
+  assert.equal(manager.get(plain.id).options.fullAccess, false);
+  await waitFor(settled(manager, plain.id), "settled");
+  flags.limitOnce = true;
+  const stopped = await manager.create({ link: "101", project: "Game", fullAccess: true });
+  await waitFor(() => manager.get(stopped.id).status === "error", "stopped");
+  const kept = await manager.continueRun(stopped.id, { engine: "mock", dryRun: true });
+  assert.equal(kept.mode, "resume");
+  assert.equal(manager.get(stopped.id).options.fullAccess, true, "a dry run changes nothing");
+  await manager.continueRun(stopped.id, { engine: "mock", fullAccess: false });
+  await waitFor(settled(manager, stopped.id), "continued");
+  state = manager.get(stopped.id);
+  assert.equal(state.options.fullAccess, false);
+  assert.deepEqual(state.turns.map(t => Boolean(t.fullAccess)), [true, false]);
 });
 
 test("an agy account without auto mode: the run says it ran in the default mode", async () => {

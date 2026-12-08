@@ -15,11 +15,15 @@ export function setup() {
   // settingsFile: never the developer's own config.json.
   const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0, settingsFile: path.join(tmp, "config.json") });
   cfg.engines.mock2 = { ...cfg.engines.mock, type: "mock" }; // a second engine to switch to
+  // The real agent CLIs are never run from tests: a turn sent to one by mistake fails at once.
+  for (const name of ["claude", "codex", "antigravity"]) cfg.engines[name] = { ...cfg.engines[name], bin: path.join(tmp, `no-${name}`) };
   const calls = { apply: [], map: [], plans: [], login: [], logout: [] };
   // limitOnce: the next fetched run's agent stops on a usage limit after deciding one bug.
   // ids: the bugs a fetch returns (every bug of the world when null).
   // attach: a file the next fetched runs' agent lists as an attachment of its fixed bugs.
-  const flags = { limitOnce: false, ids: null, attach: "" };
+  // ask: a command the next fetched runs' agent asks permission for (once per run).
+  // deny: "<n> <command>": the next fetched run's agent ends n turns on that command refused.
+  const flags = { limitOnce: false, ids: null, attach: "", ask: "", deny: "" };
   const productMap = {};
   // Bugzilla as the fake kit sees it: each bug's status and how many comments other people wrote.
   const world = Object.fromEntries(["101", "102", "103"].map(id => [id, { status: "CONFIRMED", resolution: "", others: 1 }]));
@@ -45,6 +49,8 @@ export function setup() {
         + bugs.map(b => `## ${b.id} [${b.status}] ${b.summary}\nUI · by qa\n- qa: steps\n`).join("\n") + "\nSkipped: closed: 99\n");
       if (flags.limitOnce) { fs.writeFileSync(path.join(workDir, "mock-limit-once"), ""); flags.limitOnce = false; }
       if (flags.attach) fs.writeFileSync(path.join(workDir, "mock-attach"), flags.attach);
+      if (flags.ask) fs.writeFileSync(path.join(workDir, "mock-ask"), flags.ask);
+      if (flags.deny) { fs.writeFileSync(path.join(workDir, "mock-deny"), flags.deny); flags.deny = ""; }
       return { server: "http://bz", bugs, skipped: [{ id: 99, reason: "closed" }], plan };
     },
     async apply(workDir, ids) {

@@ -105,6 +105,17 @@ export function continuePrompt({ mode, skillDir, workDir, request, requestImages
   ].join("\n");
 }
 
+// After the agent ended its turn on a command it was refused (agy cannot ask anyone): the same
+// session goes on without that command.
+export function skipPrompt({ workDir, refused }) {
+  return [
+    `UI mode, same work dir: ${workDir}`,
+    `Your last command was refused, which ended your turn: ${refused}. Nobody can approve commands in this run.`,
+    "Do not run it again, nor any other command that needs approval: go on with the rest of the work without it, and say in your summary what you could not check because of it.",
+    "Record the decisions in plan.json as before. Do not apply or commit. Finish with a short Vietnamese summary.",
+  ].join("\n");
+}
+
 export function answersPrompt({ workDir, answers }) {
   return [
     `UI mode, same work dir: ${workDir}`,
@@ -130,6 +141,9 @@ export function createRunManager({ cfg, kit, engines }) {
   // belong to a continue.
   const flows = new Map();
   const begin = run => { const flow = { cancelled: false, done: null }; flows.set(run.id, flow); return flow; };
+  // The agent's permission requests waiting for the user, per run: request id -> answer(allow). The
+  // run shows them in run.approvals; they end with the turn.
+  const waits = new Map();
   const saveTimers = new Map();
   const sizes = new Map();
   let applyChain = Promise.resolve();
@@ -553,7 +567,63 @@ export function createRunManager({ cfg, kit, engines }) {
     return r;
   }
 
-  // One agent turn of a flow. kind: "first" | "answers" | "continue"; each turn is kept in run.turns
+  // ---- the agent's permission requests (Claude Code asks; the run page has Cho phép / Bỏ qua) ----
+
+  // A request of the agent: kept until the user answers (decide), the agent drops it or the turn ends.
+  function holdApproval(run, flow, request, answer) {
+    if (flow.cancelled) return answer(false);
+    const id = request.requestId;
+    if (!waits.has(run.id)) waits.set(run.id, new Map());
+    waits.get(run.id).set(id, answer);
+    run.approvals = [...(run.approvals || []), { id, tool: request.tool, text: request.text, reason: request.reason, at: Date.now() }];
+    step(run, `Agent xin phép ${request.tool}: ${clip(request.text, 200)} · chờ bạn duyệt.`);
+    touched(run);
+    changed();
+  }
+
+  function dropApproval(run, id) {
+    if (waits.has(run.id)) waits.get(run.id).delete(id);
+    const left = (run.approvals || []).filter(a => a.id !== id);
+    if (left.length === (run.approvals || []).length) return;
+    run.approvals = left;
+    touched(run);
+    changed();
+  }
+
+  // The turn is over (or cancelled): its requests can no longer be answered.
+  function endApprovals(run) {
+    waits.delete(run.id);
+    if (!(run.approvals || []).length) return;
+    run.approvals = [];
+    touched(run);
+    changed();
+  }
+
+  // A turn, and if the agent ends it on a command it was refused (headless agy cannot ask anyone),
+  // more turns of the same session told to go on without it: up to the engine's autoSkip per
+  // round, then the run stops for the user as before.
+  async function agentRounds(run, flow, prompt, options) {
+    let skips = 0;
+    for (;;) {
+      try {
+        return await round(run, flow, prompt, options);
+      } catch (error) {
+        const engine = run.options.engine || cfg.engine;
+        const most = Math.max(0, Number((cfg.engines[engine] || {}).autoSkip) || 0);
+        if (!error.stop || error.stop.reason !== "denied" || flow.cancelled) throw error;
+        if (skips >= most) {
+          if (skips) error.message += ` (Mình đã tự bỏ qua ${skips} lệnh bị chặn trước đó.)`;
+          throw error;
+        }
+        skips += 1;
+        step(run, `Agent bị chặn lệnh: ${clip(error.refused, 200)}. Mình cho agent làm tiếp, bỏ qua lệnh đó (lần ${skips}/${most}).`);
+        prompt = skipPrompt({ workDir: run.workDir, refused: error.refused || "(not shown)" });
+        options = { ...options, resume: (run.sessions || {})[engine] || run.sessionId, kind: "skip", task: `Bỏ qua lệnh bị chặn: ${error.refused}` };
+      }
+    }
+  }
+
+  // One agent turn of a flow. kind: "first" | "answers" | "continue" | "skip"; each turn is kept in run.turns
   // (engine, model, outcome) and each engine's session in run.sessions, so a later turn can go on
   // from it. bugs: what the turn works on, the run's own (run.working) until it ends; the callers
   // made sure no other run has them. A cancelled flow's turn stops and changes nothing more.
@@ -565,13 +635,16 @@ export function createRunManager({ cfg, kit, engines }) {
     run.round += 1;
     const engine = run.options.engine || cfg.engine;
     const model = run.options.model || "";
-    const turn = { round: run.round, kind, engine, model, effort: run.options.effort || "", task, prompt, resumed: Boolean(resume), at: Date.now(), outcome: "running" };
+    const fullAccess = Boolean(run.options.fullAccess);
+    const turn = { round: run.round, kind, engine, model, effort: run.options.effort || "", task, prompt, resumed: Boolean(resume), at: Date.now(), outcome: "running", ...(fullAccess ? { fullAccess } : {}) };
     run.turns = [...(run.turns || []), turn];
     run.sessions = run.sessions || {};
     setStatus(run, "fixing");
     const who = `${engine}${model ? " · " + model : ""}`;
-    step(run, kind === "continue" ? `Vòng ${run.round}: ${who} làm tiếp${resume ? " (nối tiếp phiên cũ)" : " (phiên mới, nhận bàn giao)"}…`
-      : resume ? `Vòng ${run.round}: mình sửa tiếp theo câu trả lời của bạn…` : "Vòng 1: mình đang phân loại và sửa bug…");
+    step(run, (kind === "continue" ? `Vòng ${run.round}: ${who} làm tiếp${resume ? " (nối tiếp phiên cũ)" : " (phiên mới, nhận bàn giao)"}…`
+      : kind === "skip" ? `Vòng ${run.round}: ${who} làm tiếp phiên cũ, không chạy lệnh bị chặn…`
+        : resume ? `Vòng ${run.round}: mình sửa tiếp theo câu trả lời của bạn…` : "Vòng 1: mình đang phân loại và sửa bug…")
+      + (fullAccess ? " Toàn quyền: agent không hỏi gì." : ""));
     const overrides = {};
     if (model) overrides.model = model;
     if (run.options.effort) overrides.effort = run.options.effort;
@@ -579,15 +652,18 @@ export function createRunManager({ cfg, kit, engines }) {
     let res, child = null;
     try {
       res = await engines.run(engine, {
-        cwd: run.project.path, prompt, resume, workDir: run.workDir, overrides,
+        cwd: run.project.path, prompt, resume, workDir: run.workDir, overrides, fullAccess,
         addDirs: [cfg.skillDir, run.workDir],
         onSpawn: spawned => { child = spawned; children.set(run.id, spawned); },
+        onApproval: (request, answer) => holdApproval(run, flow, request, answer),
         onEvent: event => {
           if (event.kind === "session") {
             run.sessionId = event.sessionId;
             run.sessions[engine] = event.sessionId;
             turn.sessionId = event.sessionId;
             step(run, `Phiên của agent: ${event.sessionId}${event.model ? " · " + event.model : ""}`);
+          } else if (event.kind === "approval-cancel") {
+            dropApproval(run, event.requestId);
           } else {
             if (event.kind === "tool-error" || event.kind === "stderr") errors.push(event.text);
             log(run, event);
@@ -601,7 +677,8 @@ export function createRunManager({ cfg, kit, engines }) {
     } finally {
       if (children.get(run.id) === child) children.delete(run.id);
       turn.endedAt = Date.now();
-      if (!flow.cancelled) run.working = null; // after a cancel, a continue may hold it already
+      // After a cancel, a continue may hold these already.
+      if (!flow.cancelled) { run.working = null; endApprovals(run); }
     }
     if (flow.cancelled) { turn.outcome = "cancelled"; throw new HttpError(409, "cancelled"); }
     if (res.sessionId) { run.sessionId = res.sessionId; run.sessions[engine] = res.sessionId; turn.sessionId = res.sessionId; }
@@ -622,8 +699,9 @@ export function createRunManager({ cfg, kit, engines }) {
       // A headless agent that needed an approval it could not ask for (agy ends the turn there).
       if (res.result && res.result.subtype === "denied") {
         turn.outcome = "denied";
-        const error = new Error(`Agent (${who}) bị chặn giữa chừng: chạy ngầm không xin duyệt được nên lệnh này bị từ chối và cả lượt dừng: ${clip(res.result.denied, 240)}. Bạn thêm allow rule cho lệnh đó (engines.${engine}.allow trong config.json, xem README) rồi bấm Làm tiếp nhé.`);
+        const error = new Error(`Agent (${who}) bị chặn giữa chừng: chạy ngầm không xin duyệt được nên lệnh này bị từ chối và cả lượt dừng: ${clip(res.result.denied, 240)}. Bạn thêm allow rule cho lệnh đó (engines.${engine}.allow trong config.json, xem README) hoặc chọn Toàn quyền, rồi bấm Làm tiếp nhé.`);
         error.stop = { reason: "denied", engine, model, at: Date.now() };
+        error.refused = String(res.result.denied || "");
         throw error;
       }
       const subtype = res.result && res.result.subtype && res.result.subtype !== "success" ? res.result.subtype + " " : "";
@@ -749,7 +827,7 @@ export function createRunManager({ cfg, kit, engines }) {
       const own = run.bugs.filter(b => !b.held).map(b => b.id);
       if (own.length) {
         const images = (run.images || []).map(name => imagePath(run, name));
-        await round(run, flow, firstPrompt({ skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, images, news, voice: voiceOn(run), python: pythonCommand(cfg.python).label }), { kind: "first", task: run.request, bugs: own });
+        await agentRounds(run, flow, firstPrompt({ skillDir: cfg.skillDir, workDir: run.workDir, request: run.request, images, news, voice: voiceOn(run), python: pythonCommand(cfg.python).label }), { kind: "first", task: run.request, bugs: own });
       } else if (!run.bugs.length) {
         return setStatus(run, "done", { summary: `Mọi bug trong link đều đang có lượt khác sửa (${busyText(taken)}): lượt này không cần làm gì.` });
       } else {
@@ -847,7 +925,8 @@ export function createRunManager({ cfg, kit, engines }) {
   for (const run of runs.values()) {
     if (run.status === "applying") run.status = restingStatus(run);
     else if (ACTIVE.has(run.status)) run.status = "interrupted";
-    run.working = null; // no agent survives a restart
+    run.working = null; // no agent survives a restart, nor its requests
+    run.approvals = [];
     for (const turn of run.turns || []) if (turn.outcome === "running") turn.outcome = "interrupted";
   }
   try { autoCleanup(); } catch (error) { console.warn("Dọn dữ liệu tự động lỗi:", error.message); }
@@ -865,6 +944,7 @@ export function createRunManager({ cfg, kit, engines }) {
       waiting: waitingBugs(run, lat).length, pendingApply: readyToApply(run, lat).length,
       held: run.bugs.filter(b => b.held).length, counts, costUsd: run.costUsd || 0, tokens: run.tokens || 0,
       size, media, compactedAt: run.compactedAt || 0, autoApply: run.options.autoApply !== false, testerVoice: voiceOn(run), engine: run.options.engine,
+      fullAccess: Boolean(run.options.fullAccess), approvals: (run.approvals || []).length,
     };
   }
 
@@ -939,6 +1019,7 @@ export function createRunManager({ cfg, kit, engines }) {
           key: g.key, name: g.name, path: g.path, runs: list.length, recent: list.slice(0, 8),
           active: list.some(r => ACTIVE.has(r.status)), waiting: total(list, "waiting"),
           pendingApply: total(list.filter(r => !ACTIVE.has(r.status)), "pendingApply"),
+          approvals: total(list, "approvals"), // the agent's permission requests waiting for the user
           holds: holds.filter(h => !h.sent).length, sent: holds.filter(h => h.sent).length, bugs: lat.size,
           lastAt: Math.max(0, ...list.map(r => r.updatedAt || r.createdAt), ...holds.map(h => h.at || 0)),
           size: total(list, "size"),
@@ -1012,6 +1093,8 @@ export function createRunManager({ cfg, kit, engines }) {
           autoApply: input.autoApply !== undefined ? Boolean(input.autoApply) : cfg.autoApply,
           testerVoice: input.testerVoice !== undefined ? Boolean(input.testerVoice) : cfg.testerVoice !== false,
           engine, model: String(input.model || ""), effort: String(input.effort || ""),
+          // "Toàn quyền": the agent runs every command without asking (engines.js, per CLI).
+          fullAccess: input.fullAccess === true,
         },
         status: "fetching", round: 0, sessionId: null, workDir: path.join(runsDir, id, "work"),
         server: "", bugs: [], skipped: [], log: [], summary: "", costUsd: 0, tokens: 0, error: "",
@@ -1083,7 +1166,7 @@ export function createRunManager({ cfg, kit, engines }) {
             }
           }
           if (toAgent.length) {
-            await round(run, flow, answersPrompt({ workDir: run.workDir, answers: toAgent }), {
+            await agentRounds(run, flow, answersPrompt({ workDir: run.workDir, answers: toAgent }), {
               resume: run.sessionId, kind: "answers", task: toAgent.map(a => `Bug ${a.id}: ${a.text || "(ảnh)"}`).join("\n"), bugs: toAgent.map(a => a.id),
             });
             await settle(run, toAgent.map(a => a.id));
@@ -1191,7 +1274,8 @@ export function createRunManager({ cfg, kit, engines }) {
       const images = copyImages(run, body.images);
       const { mode, resume, prompt } = handoff(run, engine, text, images);
       run.sessions = sessionsOf(run);
-      run.options = { ...run.options, engine, model: String(body.model || ""), effort: String(body.effort || "") };
+      run.options = { ...run.options, engine, model: String(body.model || ""), effort: String(body.effort || ""),
+        ...(body.fullAccess !== undefined ? { fullAccess: body.fullAccess === true } : {}) };
       run.stopped = null;
       run.error = "";
       const answered = run.bugs.filter(b => b.handled === "answered").map(b => b.id);
@@ -1205,12 +1289,29 @@ export function createRunManager({ cfg, kit, engines }) {
       flow.done = (async () => {
         try {
           if (previous) await previous.done;
-          await round(run, flow, prompt, { resume, kind: "continue", task: text, bugs: own });
+          await agentRounds(run, flow, prompt, { resume, kind: "continue", task: text, bugs: own });
           await settle(run, answered);
         } catch (error) {
           fail(run, error, flow);
         }
       })();
+      return run;
+    },
+
+    // The user's answer to a permission request of the agent: allow runs that one call, skip refuses it
+    // and the agent goes on without it.
+    decide(id, requestId, allow) {
+      const run = this.get(id);
+      const key = String(requestId || "");
+      const item = (run.approvals || []).find(a => a.id === key);
+      const answer = waits.has(run.id) ? waits.get(run.id).get(key) : null;
+      if (!item || !answer) throw new HttpError(409, "Yêu cầu này không còn chờ nữa (agent đã thôi hỏi hoặc lượt đã dừng).");
+      waits.get(run.id).delete(key);
+      run.approvals = run.approvals.filter(a => a !== item);
+      answer(allow === true);
+      step(run, `${allow === true ? "Bạn cho phép" : "Bạn bỏ qua"} ${item.tool}: ${clip(item.text, 200)}`);
+      touched(run);
+      changed();
       return run;
     },
 
@@ -1222,6 +1323,8 @@ export function createRunManager({ cfg, kit, engines }) {
       const flow = flows.get(id);
       if (flow) flow.cancelled = true;
       run.working = null;
+      waits.delete(id);
+      run.approvals = [];
       setStatus(run, "cancelled");
       const child = children.get(id);
       if (child) {
