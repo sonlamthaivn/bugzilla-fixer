@@ -1,0 +1,80 @@
+// The real kit (Node -> bugzilla.py) against a fake Bugzilla on loopback: no real server is touched.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { loadConfig } from "../server/config.js";
+import { baseOf, createKit, explainKitError } from "../server/kit.js";
+
+const ME = "dev@example.com";
+
+function fakeBugzilla() {
+  return http.createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const json = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (url.pathname === "/rest/version") return json(200, { version: "5.0.6" });
+    if (url.pathname === "/index.cgi" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "Bugzilla_login_request_cookie=r1; Path=/" });
+      return res.end('<form><input type="hidden" name="Bugzilla_login_token" value="tok"></form>');
+    }
+    if (url.pathname === "/index.cgi") {
+      let body = "";
+      req.on("data", d => { body += d; });
+      req.on("end", () => {
+        const form = new URLSearchParams(body);
+        const good = form.get("Bugzilla_login") === ME && form.get("Bugzilla_password") === "pä ss\"w" && form.get("Bugzilla_login_token") === "tok";
+        res.writeHead(200, { "Content-Type": "text/html", ...(good ? { "Set-Cookie": "Bugzilla_logincookie=c1; Path=/" } : {}) });
+        res.end("<html></html>");
+      });
+      return undefined;
+    }
+    if (url.pathname === "/rest/user") return json(200, { users: [{ id: 1, name: ME, real_name: "Lê Thu Hà" }] });
+    return json(404, { error: true, message: "no route" });
+  });
+}
+
+test("kit: signs in through the script's stdin; the UI's account wins over BUGZILLA_* variables", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tro-ly-kit-"));
+  const bugzilla = fakeBugzilla();
+  await new Promise(r => bugzilla.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${bugzilla.address().port}`;
+  const saved = { ...process.env };
+  Object.assign(process.env, { BUGZILLA_LOGIN: "someone@else", BUGZILLA_PASSWORD: "theirs", BUGZILLA_URL: "http://elsewhere" });
+  try {
+    const kit = createKit(loadConfig({ kitConfig: path.join(tmp, "kit", "config.json"), dataDir: path.join(tmp, "data") }));
+    assert.equal(kit.account(), null);
+    await assert.rejects(kit.login({ server: base, login: ME, password: "wrong" }), error => error.reason === "password");
+    await assert.rejects(kit.login({ server: base + "/nothing-here", login: ME, password: "x" }), error => error.reason === "server");
+
+    const account = await kit.login({ server: `${base}/show_bug.cgi?id=7`, login: ME, password: "pä ss\"w" });
+    assert.deepEqual(account, { server: base, login: ME, name: "Lê Thu Hà", apiKey: false });
+    assert.deepEqual(kit.account(), account);
+    assert.equal(kit.account(base.toUpperCase()).login, ME, "server addresses compare without case");
+    assert.equal(kit.account("http://other.example"), null);
+    const file = path.join(tmp, "kit", "config.json");
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).servers[base].password, "pä ss\"w");
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
+    await kit.logout();
+    assert.equal(kit.account(), null);
+    assert.equal(kit.defaultServer(), base, "the address stays for the next login");
+  } finally {
+    for (const name of ["BUGZILLA_LOGIN", "BUGZILLA_PASSWORD", "BUGZILLA_URL"]) {
+      if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    }
+    bugzilla.close();
+  }
+});
+
+test("kit: Bugzilla addresses of links, and the script's account errors in the UI's words", () => {
+  assert.equal(baseOf("http://bz.example:8888/show_bug.cgi?id=1"), "http://bz.example:8888");
+  assert.equal(baseOf("https://bz.example/bugzilla/buglist.cgi?x=1"), "https://bz.example/bugzilla");
+  assert.equal(baseOf("https://bz.example/"), "https://bz.example");
+  assert.equal(baseOf("17645"), null);
+  assert.equal(baseOf("bz.example/show_bug.cgi?id=1"), null);
+  assert.match(explainKitError("error: No credentials for http://bz. Run: bugzilla.py config set-server"), /chưa đăng nhập Bugzilla/);
+  assert.match(explainKitError("error: GET /rest/bug: HTTP 401 The username or password you entered is not valid."), /đăng xuất rồi đăng nhập lại/);
+  assert.equal(explainKitError(" error: Bugs not found \n"), "error: Bugs not found");
+});

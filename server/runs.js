@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { categorize, filterDigest, HOLD_NOTE, QUESTION_ACTIONS, READY_ACTIONS } from "./kit.js";
+import { baseOf, categorize, filterDigest, HOLD_NOTE, QUESTION_ACTIONS, READY_ACTIONS, splitTargets } from "./kit.js";
 import { branchOf, listProjects, resolveProject } from "./projects.js";
 import { engineAvailable } from "./engines.js";
 import { HttpError } from "./errors.js";
@@ -375,9 +375,12 @@ export function createRunManager({ cfg, kit, engines }) {
   }
 
   // One Bugzilla update at a time: kit.apply matches the script's log by time, and it is one account.
+  let updating = 0; // updates queued or running
   function serial(fn) {
+    updating += 1;
     const next = applyChain.then(fn);
     applyChain = next.catch(() => {});
+    next.finally(() => { updating -= 1; }).catch(() => {});
     return next;
   }
 
@@ -819,6 +822,12 @@ export function createRunManager({ cfg, kit, engines }) {
       return [...runs.values()].sort(byNewest).map(r => summary(r));
     },
 
+    // Bugzilla is in use with the saved account: bugs being fetched, or updates queued or running.
+    // Signing in or out waits for that.
+    bugzillaBusy() {
+      return updating > 0 || [...runs.values()].some(r => r.status === "fetching" || r.status === "applying");
+    },
+
     get(id) {
       const run = runs.get(id);
       if (!run) throw new HttpError(404, "Không tìm thấy lượt chạy này.");
@@ -929,6 +938,10 @@ export function createRunManager({ cfg, kit, engines }) {
     async create(input = {}) {
       const link = String(input.link || "").trim();
       if (!link) throw new HttpError(400, "Bạn chưa dán link Bugzilla.");
+      const account = kit.account();
+      if (!account) throw new HttpError(401, "Bạn chưa đăng nhập Bugzilla.");
+      const foreign = splitTargets(link).map(baseOf).find(base => base && !kit.account(base));
+      if (foreign) throw new HttpError(400, `Link này thuộc Bugzilla ${foreign}, còn bạn đang đăng nhập ${account.server}: bạn đăng nhập server đó trước nhé.`);
       let project = null;
       if (String(input.project || "").trim()) {
         project = resolveProject(input.project, listProjects(cfg, await kit.productMap()));

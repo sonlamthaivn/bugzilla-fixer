@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "../server/config.js";
 import { createEngines } from "../server/engines.js";
-import { categorize } from "../server/kit.js";
+import { baseOf, categorize } from "../server/kit.js";
 
 const RESOLUTION = { needinfo: "NeedInfo", fixed: "FIXED", later: "LATER", wontfix: "WONTFIX" };
 
@@ -14,7 +14,7 @@ export function setup() {
   fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
   const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0 });
   cfg.engines.mock2 = { ...cfg.engines.mock, type: "mock" }; // a second engine to switch to
-  const calls = { apply: [], map: [], plans: [] };
+  const calls = { apply: [], map: [], plans: [], login: [] };
   // limitOnce: the next fetched run's agent stops on a usage limit after deciding one bug.
   // ids: the bugs a fetch returns (every bug of the world when null).
   const flags = { limitOnce: false, ids: null };
@@ -22,6 +22,8 @@ export function setup() {
   // Bugzilla as the fake kit sees it: each bug's status and how many comments other people wrote.
   const world = Object.fromEntries(["101", "102", "103"].map(id => [id, { status: "CONFIRMED", resolution: "", others: 1 }]));
   const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
+  // The account signed in through the UI (null: signed out). Bugzilla takes the password "pw".
+  let signedIn = { server: "http://bz", login: "me@example.com", name: "Trần Minh Dũng", apiKey: false };
   const kit = {
     script: "/fake/bugzilla.py",
     readPlan: dir => readJson(path.join(dir, "plan.json")),
@@ -53,6 +55,18 @@ export function setup() {
       });
     },
     async productMap() { return productMap; },
+    account(base) {
+      if (!signedIn || (base && base.toLowerCase() !== signedIn.server.toLowerCase())) return null;
+      return { ...signedIn };
+    },
+    defaultServer: () => "http://bz",
+    async login({ server, login, password, apiKey }) {
+      calls.login.push({ server, login, apiKey }); // what the script gets besides the password
+      if (password !== "pw") throw Object.assign(new Error("Web login failed for http://bz"), { reason: "password" });
+      signedIn = { server: baseOf(server), login, name: "Trần Minh Dũng", apiKey: Boolean(apiKey) };
+      return { ...signedIn };
+    },
+    async logout() { signedIn = null; },
     async mapProduct(product, repoPath) { calls.map.push([product, repoPath]); productMap[product] = { repo: repoPath }; },
     categorize,
   };

@@ -554,7 +554,7 @@ function renderNew(prefill = {}) {
       <p class="muted">Dán link Bugzilla (một bug, nhiều bug hoặc link list/saved search) và chọn dự án. Mình sửa những bug đã rõ; bug cần thêm thông tin hoặc cần bạn quyết định sẽ được đưa lên để bạn trả lời.</p></div></div></div>
     <form id="new-run" class="panel">
       <label class="field"><span class="label">Link Bugzilla</span>
-        <textarea name="link" rows="3" required placeholder="http://bugzilla…/show_bug.cgi?id=17645 hoặc …/buglist.cgi?… (nhiều link: mỗi dòng một link)">${esc(prefill.link || "")}</textarea>
+        <textarea name="link" rows="3" required placeholder="http://bugzilla…/show_bug.cgi?id=12345 hoặc …/buglist.cgi?… (nhiều link: mỗi dòng một link)">${esc(prefill.link || "")}</textarea>
       </label>
       <label class="field"><span class="label">Dự án trên máy</span>
         <input type="text" name="project" list="project-list" value="${esc(prefill.project || "")}" placeholder="Tên thư mục (vd: my-game) hoặc đường dẫn">
@@ -687,6 +687,79 @@ async function submitNewRun(form) {
     button.disabled = false;
   }
 }
+
+// ---- Bugzilla account: each person signs in with their own; the script keeps it on this machine ----
+
+function renderLogin() {
+  const server = config.bugzillaServer || "";
+  paint(`
+    <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Đăng nhập Bugzilla</h1>
+      <div class="tag">Chào bạn! Mình là Trợ Lý Fix Bug.</div>
+      <p class="muted">Mình đọc bug và cập nhật trạng thái bằng chính tài khoản Bugzilla của bạn, nên bạn đăng nhập một lần trước nhé.</p></div></div></div>
+    <form id="login" class="panel login-form">
+      <label class="field"><span class="label">Địa chỉ Bugzilla</span>
+        <input type="text" name="server" required value="${esc(server)}" placeholder="http://bugzilla.example.com" autocomplete="url" spellcheck="false">
+        <small>Dán link một bug bất kỳ cũng được, mình tự lấy địa chỉ.</small></label>
+      <label class="field"><span class="label">Tài khoản</span>
+        <input type="text" name="login" required autocomplete="username" spellcheck="false" placeholder="Email đăng nhập Bugzilla"></label>
+      <label class="field"><span class="label">Mật khẩu</span>
+        <input type="password" name="password" required autocomplete="current-password"></label>
+      <label class="field"><span class="label">API key (không bắt buộc)</span>
+        <input type="password" name="apiKey" autocomplete="off" spellcheck="false">
+        <small>Có API key thì mình dùng key khi đọc và cập nhật bug; mật khẩu chỉ dùng để mở link danh sách bug (saved search). Tạo key trong Bugzilla: Preferences → API Keys.</small></label>
+      <div class="actions"><button class="button cta" type="submit">▶ Đăng nhập</button></div>
+      <p id="form-error" class="error-box"></p>
+      <p class="muted small-print">Mật khẩu chỉ lưu trên máy bạn, trong <code>~/.config/bugzilla-kit/config.json</code> (chỉ tài khoản máy của bạn đọc được), và chỉ được gửi tới Bugzilla.</p>
+    </form>`);
+  main.querySelector(server ? "input[name=login]" : "input[name=server]").focus();
+}
+
+async function submitLogin(form) {
+  const data = new FormData(form);
+  const button = form.querySelector("button[type=submit]");
+  const error = form.querySelector("#form-error");
+  error.textContent = "";
+  button.disabled = true;
+  button.classList.add("busy");
+  try {
+    const r = await api("/account/login", { method: "POST", body: {
+      server: data.get("server"), login: data.get("login"), password: data.get("password"), apiKey: data.get("apiKey"),
+    } });
+    config.account = account = r.account;
+    config.bugzillaServer = account.server;
+    renderAccount();
+    toast(`Chào ${who()}! Bạn đã đăng nhập Bugzilla.`, "ok");
+    route(); // the page the user asked for before signing in
+  } catch (e) {
+    if (!form.isConnected) return;
+    error.textContent = e.message;
+    button.disabled = false;
+    button.classList.remove("busy");
+  }
+}
+
+// The top bar: the account in use (or what is missing), and the way out.
+const logoutButton = document.getElementById("logout");
+function renderAccount() {
+  const status = document.getElementById("skill-status");
+  status.className = !config.skillFound ? "bad" : account ? "ok" : "";
+  status.title = account ? `${account.login} @ ${account.server}${account.apiKey ? " (API key)" : ""}` : config.skillDir;
+  status.firstElementChild.textContent = !config.skillFound ? `Không thấy skill tại ${config.skillDir}`
+    : account ? `${account.name || account.login} · ${account.server.replace(/^https?:\/\//, "")}` : "Chưa đăng nhập Bugzilla";
+  logoutButton.hidden = !account;
+}
+
+logoutButton.addEventListener("click", () => {
+  const running = overview && overview.projects.some(p => p.active);
+  if (!confirm(`Đăng xuất tài khoản Bugzilla ${account.login}?${running ? "\nĐang có lượt chạy: lượt đó chỉ cập nhật được Bugzilla khi bạn đăng nhập lại." : ""}`)) return;
+  withBusy(logoutButton, async () => {
+    await api("/account/logout", { method: "POST" });
+    config.account = account = null;
+    renderAccount();
+    toast("Bạn đã đăng xuất Bugzilla.", "ok");
+    route();
+  });
+});
 
 // ---- run ----------------------------------------------------------------------------------------
 
@@ -1139,6 +1212,7 @@ main.addEventListener("click", event => {
 
 main.addEventListener("submit", event => {
   event.preventDefault();
+  if (event.target.id === "login") submitLogin(event.target);
   if (event.target.id === "new-run") submitNewRun(event.target);
   if (event.target.id === "continue" && current) submitContinue(event.target, current);
   if (event.target.id === "answers" && current) {
@@ -1160,7 +1234,10 @@ function route() {
   entering = true;
   const hash = location.hash || "#/";
   let m;
-  if ((m = hash.match(/^#\/run\/(.+)$/))) {
+  if (!account) {
+    view = { name: "login" };
+    renderLogin();
+  } else if ((m = hash.match(/^#\/run\/(.+)$/))) {
     view = { name: "run", id: decodeURIComponent(m[1]), key: (overview && [...overview.projects].find(p => p.recent.some(r => r.id === decodeURIComponent(m[1]))) || {}).key };
     openRun(view.id);
   } else if ((m = hash.match(/^#\/project\/([0-9a-f]{12})$/))) {
@@ -1227,10 +1304,8 @@ gameButton.addEventListener("click", () => openGame(gameButton));
     return;
   }
   setGameNote(gameNote(overview));
-  const skill = document.getElementById("skill-status");
-  skill.className = config.skillFound ? "ok" : "bad";
-  skill.title = config.skillDir;
-  skill.firstElementChild.textContent = config.skillFound ? `Skill: ${config.skillDir}` : `Không thấy skill tại ${config.skillDir}`;
+  account = config.account;
+  renderAccount();
   const events = new EventSource("/api/events");
   let connected = false;
   events.addEventListener("change", scheduleRefresh);

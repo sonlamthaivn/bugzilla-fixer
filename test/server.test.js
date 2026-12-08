@@ -151,3 +151,53 @@ test("API: config, projects, create run, live events, answers, static UI", async
     server.close();
   }
 });
+
+test("API: signing in and out; secrets never come back; a bad password or address is refused", async () => {
+  const { server, call, calls } = await start();
+  try {
+    const signedIn = (await call("/api/config")).body;
+    assert.deepEqual(signedIn.account, { server: "http://bz", login: "me@example.com", name: "Trần Minh Dũng", apiKey: false, short: "Dũng" });
+    assert.equal(signedIn.bugzillaServer, "http://bz");
+
+    assert.deepEqual((await call("/api/account/logout", { method: "POST" })).body, { account: null });
+    assert.equal((await call("/api/config")).body.account, null);
+    assert.equal((await call("/api/account")).body.server, "http://bz", "the address stays for the next login");
+    const refused = await call("/api/runs", { method: "POST", body: { link: "101", project: "Game" } });
+    assert.equal(refused.status, 401);
+    assert.match(refused.body.error, /chưa đăng nhập Bugzilla/);
+
+    const form = { server: "http://bz/show_bug.cgi?id=1", login: "me@example.com" };
+    const missing = await call("/api/account/login", { method: "POST", body: form });
+    assert.equal(missing.status, 400);
+    assert.match((await call("/api/account/login", { method: "POST", body: { ...form, server: "bz", password: "pw" } })).body.error, /http:\/\/ hoặc https:\/\//);
+    const wrong = await call("/api/account/login", { method: "POST", body: { ...form, password: "nope" } });
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.body.error, /Sai tài khoản hoặc mật khẩu/);
+    assert.equal((await call("/api/config")).body.account, null);
+
+    const ok = await call("/api/account/login", { method: "POST", body: { ...form, password: "pw", apiKey: " k1 " } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.account.login, "me@example.com");
+    assert.ok(!JSON.stringify(ok.body).includes("pw") && !JSON.stringify(ok.body).includes("k1"), "no secret in the answer");
+    assert.deepEqual(calls.login.at(-1), { server: "http://bz/show_bug.cgi?id=1", login: "me@example.com", apiKey: "k1" });
+    assert.equal((await call("/api/config")).body.account.apiKey, true);
+  } finally {
+    server.close();
+  }
+});
+
+test("API: signing in or out waits while Bugzilla is in use", async () => {
+  const ctx = setup();
+  const manager = { bugzillaBusy: () => true };
+  const { server } = createServer({ cfg: ctx.cfg, kit: ctx.kit, engines: ctx.engines, manager });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post("/api/account/logout", {})).status, 409);
+    assert.equal((await post("/api/account/login", { server: "http://bz", login: "me@example.com", password: "pw" })).status, 409);
+    assert.ok(ctx.kit.account(), "still signed in");
+    assert.equal(ctx.calls.login.length, 0);
+  } finally {
+    server.close();
+  }
+});

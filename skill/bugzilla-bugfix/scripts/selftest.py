@@ -57,14 +57,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def web_login(self, method):
+        """index.cgi: the login form (a token and a request cookie), then the logged-in cookie for ME/pw."""
+        if method == "GET":
+            body = b'<form><input type="hidden" name="Bugzilla_login_token" value="tok"></form>'
+            cookie = "Bugzilla_login_request_cookie=r1; Path=/"
+        else:
+            form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            good = (form.get("Bugzilla_login"), form.get("Bugzilla_password"), form.get("Bugzilla_login_token")) == ([ME], ["pw"], ["tok"])
+            body, cookie = b"<html>welcome</html>", "Bugzilla_logincookie=c1; Path=/" if good else None
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
     def route(self, method):
         u = urllib.parse.urlsplit(self.path)
         q = urllib.parse.parse_qs(u.query)
-        if q.get("Bugzilla_login") != [ME] or q.get("Bugzilla_password") != ["pw"]:
-            return self.reply(401, {"error": True, "message": "login required"})
+        if u.path == "/index.cgi":
+            return self.web_login(method)
+        if u.path == "/rest/version":
+            return self.reply(200, {"version": "5.0.6"})
+        if "Bugzilla_api_key" in q:
+            if q["Bugzilla_api_key"] != ["key1"]:
+                return self.reply(400, {"error": True, "code": 306, "message": "The API key you specified is invalid."})
+        elif q.get("Bugzilla_login") != [ME] or q.get("Bugzilla_password") != ["pw"]:
+            return self.reply(401, {"error": True, "code": 300, "message": "login required"})
         path = u.path[len("/rest/"):]
         if path == "whoami":
             return self.reply(200, {"name": ME})
+        if path == "user":
+            return self.reply(200, {"users": [{"id": 1, "name": ME, "real_name": "Trần Minh Dũng"}]})
         if path == "field/bug/bug_status":
             return self.reply(200, {"fields": [{"values": [
                 {"name": n, "is_open": o, "can_change_to": [{"name": t} for t in to]} for n, o, to in WORKFLOW]}]})
@@ -281,6 +306,41 @@ def main():
         out = subprocess.run(tool + ["uuid", "2ccb8438-2f2f-400e-8a59-a19ac85dc6ca"], capture_output=True, text=True).stdout
         assert "2ccb8Q4Ly9ADopZoZrIXcbK" in out, out
     run("cocos_prefab set/check/copy/uuid", prefab_tools)
+
+    def login_logout():
+        script = [sys.executable, os.path.join(HERE, "bugzilla.py")]
+
+        def login(url, **secrets):
+            r = subprocess.run(script + ["login", url], input=json.dumps(secrets).encode(), capture_output=True)
+            if secrets.get("password"):
+                assert secrets["password"] not in (r.stdout + r.stderr).decode(), "the password is never printed"
+            return r.returncode, json.loads(r.stdout)
+
+        saved = bz.load_config()
+        code, out = login(base, login=ME, password="wrong")
+        assert (code, out["ok"], out["reason"]) == (1, False, "password"), out
+        code, out = login(base, login=ME, password="pw", api_key="nope")
+        assert (code, out["reason"]) == (1, "api_key"), out
+        code, out = login(base + "/missing", login=ME, password="pw")
+        assert (code, out["reason"]) == (1, "server"), out
+        code, out = login("bugzilla.example.com", login=ME, password="pw")
+        assert (code, out["reason"]) == (1, "input"), out
+        assert bz.load_config() == saved, "a failed login changes nothing"
+        code, out = login(base + "/show_bug.cgi?id=3", login=" " + ME, password="pw", api_key="key1")
+        assert code == 0 and out == {"ok": True, "server": base, "login": ME, "name": "Trần Minh Dũng", "api_key": True,
+                                     "version": "5.0.6"}, out
+        cfg = bz.load_config()
+        assert cfg["default_server"] == base and cfg["servers"][base] == {
+            "login": ME, "password": "pw", "name": "Trần Minh Dũng", "api_key": "key1"}, cfg
+        assert oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
+        code, out = login(base, login=ME, password="pw")
+        assert code == 0 and "api_key" not in bz.load_config()["servers"][base], "a login without a key drops the old one"
+        r = subprocess.run(script + ["logout"], capture_output=True, text=True)
+        assert r.returncode == 0 and json.loads(r.stdout) == {"ok": True, "server": base}
+        cfg = bz.load_config()
+        assert cfg["servers"][base] == {} and cfg["default_server"] == base, cfg
+        bz.save_config(saved)
+    run("login checks the password and the API key, saves the account; logout forgets it", login_logout)
 
     httpd.shutdown()
     print("all self-tests passed (%s)" % TMP)

@@ -22,6 +22,29 @@ export function categorize(plan) {
   return out;
 }
 
+// Server base URL of a Bugzilla link (as the script's base_of): scheme, host and any path prefix.
+const CGI = ["/show_bug.cgi", "/buglist.cgi", "/rest/", "/rest.cgi", "/index.cgi", "/attachment.cgi", "/query.cgi"];
+export function baseOf(link) {
+  const m = /^(https?:\/\/[^/?#\s]+)([^?#\s]*)/i.exec(String(link || "").trim());
+  if (!m) return null;
+  let rest = m[2];
+  for (const marker of CGI) {
+    const i = rest.indexOf(marker);
+    if (i >= 0) { rest = rest.slice(0, i); break; }
+  }
+  return m[1] + rest.replace(/\/+$/, "");
+}
+
+// What the script says when Bugzilla refuses the saved account, or there is none: told in the UI's words.
+export function explainKitError(text) {
+  const t = String(text || "").trim();
+  if (/No credentials for/i.test(t)) return "Bạn chưa đăng nhập Bugzilla (hoặc đã đăng xuất): bạn đăng nhập rồi thử lại nhé.";
+  if (/Web login failed|username or password you entered is not valid|API key you specified is invalid/i.test(t)) {
+    return "Bugzilla không nhận tài khoản đã lưu (có thể mật khẩu hoặc API key vừa đổi): bạn đăng xuất rồi đăng nhập lại nhé.";
+  }
+  return t;
+}
+
 export function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
 }
@@ -53,15 +76,46 @@ export function filterDigest(text, ids, notes = [`${HOLD_NOTE}: ${ids.join(", ")
 export function createKit(cfg) {
   const script = path.join(cfg.skillDir, "scripts", "bugzilla.py");
 
-  function run(args) {
+  // The account signed in through the UI is the one the script uses: same config file, and no
+  // BUGZILLA_LOGIN/PASSWORD/API_KEY/URL from the environment overriding it behind the UI's back.
+  const env = { ...process.env, BUGZILLA_KIT_CONFIG: cfg.kitConfig };
+  for (const name of ["BUGZILLA_URL", "BUGZILLA_LOGIN", "BUGZILLA_PASSWORD", "BUGZILLA_API_KEY"]) delete env[name];
+
+  // input: text for the script's stdin (secrets go there, never in argv, which other users can read).
+  function run(args, input = "") {
     return new Promise((resolve, reject) => {
-      const child = spawn(cfg.python, [script, ...args], { env: process.env });
+      const child = spawn(cfg.python, [script, ...args], { env });
       let stdout = "", stderr = "";
       child.stdout.on("data", d => { stdout += d; });
       child.stderr.on("data", d => { stderr += d; });
       child.on("error", reject);
       child.on("close", code => resolve({ code, stdout, stderr }));
+      child.stdin.on("error", () => {}); // the script may exit before reading
+      child.stdin.end(input);
     });
+  }
+
+  // The kit config's accounts. Its default server is the account the UI shows; other servers that
+  // have one (set up by hand) still work for their own links.
+  function kitConfig() {
+    const data = readJson(cfg.kitConfig, {}) || {};
+    return { servers: data.servers || {}, products: data.products || {}, defaultServer: data.default_server || "" };
+  }
+
+  function defaultServer() {
+    const { servers, defaultServer: base } = kitConfig();
+    const names = Object.keys(servers);
+    return base || (names.length === 1 ? names[0] : "");
+  }
+
+  // { server, login, name, apiKey } without the secrets, or null when nobody is signed in there.
+  function account(base = defaultServer()) {
+    if (!base) return null;
+    const { servers } = kitConfig();
+    const key = Object.keys(servers).find(k => k.toLowerCase() === String(base).toLowerCase());
+    const entry = (key && servers[key]) || {};
+    if (!entry.login || !(entry.password || entry.api_key)) return null;
+    return { server: key, login: entry.login, name: entry.name || "", apiKey: Boolean(entry.api_key) };
   }
 
   function readWork(workDir) {
@@ -113,7 +167,7 @@ export function createKit(cfg) {
     async fetch(link, workDir) {
       fs.mkdirSync(workDir, { recursive: true });
       const r = await run(["fetch", ...splitTargets(link), "--out", workDir]);
-      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `fetch exited with ${r.code}`);
+      if (r.code !== 0) throw new Error(explainKitError(r.stderr || r.stdout) || `fetch exited with ${r.code}`);
       return { ...readWork(workDir), output: r.stdout };
     },
 
@@ -129,12 +183,31 @@ export function createKit(cfg) {
       // previous name, so a log written during this call also counts.
       const log = logs().filter(l => !before.has(l.name) || l.mtime >= started).sort((a, b) => b.mtime - a.mtime)[0];
       const results = log ? (readJson(path.join(workDir, log.name), {}).results || []) : [];
-      if (!results.length && r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `apply exited with ${r.code}`);
+      if (!results.length && r.code !== 0) throw new Error(explainKitError(r.stderr || r.stdout) || `apply exited with ${r.code}`);
       return results;
     },
 
     async productMap() {
-      return (readJson(cfg.kitConfig, {}) || {}).products || {};
+      return kitConfig().products;
+    },
+
+    account,
+    defaultServer,
+
+    // Checks the account on Bugzilla and saves it (the script does both); throws with .reason
+    // (input, server, password, api_key) when Bugzilla or the input says no.
+    async login({ server, login, password, apiKey = "" }) {
+      const r = await run(["login", String(server)], JSON.stringify({ login, password, api_key: apiKey }));
+      let out = null;
+      try { out = JSON.parse(r.stdout); } catch { /* not JSON: the script failed before answering */ }
+      if (!out) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `login exited with ${r.code}`), { reason: "server" });
+      if (!out.ok) throw Object.assign(new Error(out.message), { reason: out.reason });
+      return account(out.server);
+    },
+
+    async logout() {
+      const r = await run(["logout"]);
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `logout exited with ${r.code}`);
     },
 
     async mapProduct(product, repo, branch) {

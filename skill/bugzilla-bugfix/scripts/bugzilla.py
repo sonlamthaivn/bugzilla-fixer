@@ -51,7 +51,9 @@ ATTACH_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
 
 
 class BugzillaError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code  # Bugzilla's error code when the server gave one (300 bad login, 306 bad API key…)
 
 
 # ---------------------------------------------------------------- config
@@ -124,9 +126,10 @@ class Server:
             "No credentials for %s. Run: bugzilla.py config set-server %s --login <email> --password <password>"
             % (self.base, self.base))
 
-    def rest(self, method, path, params=None, body=None):
+    def rest(self, method, path, params=None, body=None, auth=True):
         query = list((params or {}).items()) if isinstance(params, dict) else list(params or [])
-        query += list(self._auth().items())
+        if auth:
+            query += list(self._auth().items())
         url = "%s/rest/%s?%s" % (self.base, path.lstrip("/"), urllib.parse.urlencode(query, doseq=True))
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
@@ -135,16 +138,19 @@ class Server:
             with urllib.request.urlopen(req, timeout=120) as r:
                 res = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            text = e.read().decode("utf-8", "replace")
+            text, code = e.read().decode("utf-8", "replace"), None
             try:
-                text = json.loads(text).get("message", text)
-            except ValueError:
+                parsed = json.loads(text)
+                text, code = parsed.get("message", text), parsed.get("code")
+            except (ValueError, AttributeError):
                 pass
-            raise BugzillaError("%s /rest/%s: HTTP %s %s" % (method, path, e.code, text[:300]))
-        except urllib.error.URLError as e:
-            raise BugzillaError("%s /rest/%s: %s" % (method, path, e.reason))
+            raise BugzillaError("%s /rest/%s: HTTP %s %s" % (method, path, e.code, text[:300]), code)
+        except (urllib.error.URLError, OSError) as e:
+            raise BugzillaError("%s /rest/%s: %s" % (method, path, getattr(e, "reason", e)))
+        except ValueError:
+            raise BugzillaError("%s /rest/%s: the answer is not JSON (is this a Bugzilla address?)" % (method, path))
         if isinstance(res, dict) and res.get("error"):
-            raise BugzillaError("%s /rest/%s: %s" % (method, path, res.get("message")))
+            raise BugzillaError("%s /rest/%s: %s" % (method, path, res.get("message")), res.get("code"))
         return res
 
     def web(self):
@@ -157,18 +163,21 @@ class Server:
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
         opener.addheaders = [("User-Agent", "bugzilla-kit")]
         token = ""
-        # The first visit sets the login-request cookie; the next page carries the matching form token.
-        for _ in range(3):
-            html = opener.open(self.base + "/index.cgi?GoAheadAndLogIn=1", timeout=60).read().decode("utf-8", "replace")
-            m = re.search(r'name="Bugzilla_login_token"\s*value="([^"]*)"', html)
-            token = m.group(1) if m else ""
-            if token:
-                break
-        form = urllib.parse.urlencode({"Bugzilla_login": self.login, "Bugzilla_password": self.password,
-                                       "Bugzilla_login_token": token, "GoAheadAndLogIn": "Log in"}).encode()
-        opener.open(self.base + "/index.cgi", data=form, timeout=60).read()
+        try:
+            # The first visit sets the login-request cookie; the next page carries the matching form token.
+            for _ in range(3):
+                html = opener.open(self.base + "/index.cgi?GoAheadAndLogIn=1", timeout=60).read().decode("utf-8", "replace")
+                m = re.search(r'name="Bugzilla_login_token"\s*value="([^"]*)"', html)
+                token = m.group(1) if m else ""
+                if token:
+                    break
+            form = urllib.parse.urlencode({"Bugzilla_login": self.login, "Bugzilla_password": self.password,
+                                           "Bugzilla_login_token": token, "GoAheadAndLogIn": "Log in"}).encode()
+            opener.open(self.base + "/index.cgi", data=form, timeout=60).read()
+        except (urllib.error.URLError, OSError) as e:
+            raise BugzillaError("Web login to %s: %s" % (self.base, getattr(e, "reason", e)))
         if not any(c.name == "Bugzilla_logincookie" for c in jar):
-            raise BugzillaError("Web login failed for %s (check login/password)." % self.base)
+            raise BugzillaError("Web login failed for %s (check login/password)." % self.base, 300)
         self._opener = opener
         return opener
 
@@ -828,6 +837,78 @@ def cmd_config(args):
                 print("  %-8s -> ERROR %s" % (action, e))
 
 
+def cmd_login(args):
+    """Checks an account and saves it for the server, which becomes the default. The secrets come as JSON
+    on stdin ({"login", "password", "api_key"}), never in argv, where other users of the machine can read
+    them. Prints JSON: {"ok": true, "server", "login", "name", "api_key"} or {"ok": false, "reason",
+    "message"} (reason: input, server, password, api_key) and exits 1."""
+    def fail(reason, message):
+        print(json.dumps({"ok": False, "reason": reason, "message": str(message)}))
+        sys.exit(1)
+
+    base = base_of(args.server)
+    if not base:
+        fail("input", "Not a Bugzilla address (http:// or https://): %s" % args.server)
+    try:
+        given = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+    except ValueError:
+        fail("input", "Expected JSON on stdin")
+    login = str(given.get("login") or "").strip()
+    password = str(given.get("password") or "")
+    api_key = str(given.get("api_key") or "").strip()
+    if not login or not password:
+        fail("input", "Login and password are required (bug list links need the password).")
+    server = Server(base, {"servers": {}, "products": {}})
+    server.login, server.password, server.api_key = login, password, api_key or None
+    try:
+        version = server.rest("GET", "version", auth=False).get("version")
+    except (BugzillaError, AttributeError) as e:
+        fail("server", e)
+    try:
+        server.web()
+    except BugzillaError as e:
+        fail("password" if e.code == 300 else "server", e)
+    name, real = login, ""
+    try:
+        users = server.rest("GET", "user", {"names": login}).get("users") or []
+        if users:
+            name, real = users[0].get("name") or login, users[0].get("real_name") or ""
+    except BugzillaError as e:
+        if api_key:
+            fail("api_key", e)
+    if api_key:
+        try:
+            owner = server.rest("GET", "whoami").get("name") or ""
+        except BugzillaError:
+            owner = ""  # servers before 5.1 have no whoami: the key works, whose it is stays unchecked
+        if owner and owner.lower() != name.lower():
+            fail("api_key", "The API key belongs to %s, not %s." % (owner, name))
+    cfg = load_config()
+    entry = cfg["servers"].setdefault(base, {})
+    entry.update({"login": name, "password": password, "name": real})
+    if api_key:
+        entry["api_key"] = api_key
+    else:
+        entry.pop("api_key", None)
+    cfg["default_server"] = base
+    save_config(cfg)
+    print(json.dumps({"ok": True, "server": base, "login": name, "name": real, "api_key": bool(api_key),
+                      "version": version or ""}))
+
+
+def cmd_logout(args):
+    """Forgets the account of a server (the default one without an argument); the address stays, so the
+    next login can offer it."""
+    cfg = load_config()
+    base = (base_of(args.server) or args.server.rstrip("/")) if args.server else default_base(cfg)
+    entry = cfg["servers"].get(base or "")
+    if entry is not None:
+        for key in ("login", "password", "api_key", "name"):
+            entry.pop(key, None)
+        save_config(cfg)
+    print(json.dumps({"ok": True, "server": base or ""}))
+
+
 def cmd_map(args):
     cfg = load_config()
     if args.map_cmd == "show":
@@ -920,6 +1001,14 @@ def main(argv=None):
     cc = csub.add_parser("check")
     cc.add_argument("server", nargs="?")
     c.set_defaults(func=cmd_config)
+
+    li = sub.add_parser("login", help="check an account and save it (JSON on stdin: login, password, api_key)")
+    li.add_argument("server", help="Bugzilla address, or any link to it")
+    li.set_defaults(func=cmd_login)
+
+    lo = sub.add_parser("logout", help="forget the saved account of a server (default: the default server)")
+    lo.add_argument("server", nargs="?")
+    lo.set_defaults(func=cmd_logout)
 
     m = sub.add_parser("map", help="Bugzilla product -> local repo")
     msub = m.add_subparsers(dest="map_cmd", required=True)

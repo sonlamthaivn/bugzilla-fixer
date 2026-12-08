@@ -6,15 +6,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROOT, loadConfig } from "./config.js";
-import { createKit } from "./kit.js";
+import { baseOf, createKit } from "./kit.js";
 import { createEngines, engineAvailable, engineType } from "./engines.js";
 import { createRunManager, HttpError } from "./runs.js";
 import { listProjects } from "./projects.js";
 import { createModelCatalog } from "./models.js";
+import { givenName } from "./voice.js";
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const UPLOAD_LIMIT = 15e6;
+const BUSY = "Mình đang tải bug hoặc cập nhật Bugzilla bằng tài khoản này: bạn đợi xong rồi đổi tài khoản nhé.";
+// The script's reasons for refusing a login, in the UI's words.
+const LOGIN_ERRORS = {
+  input: () => "Địa chỉ Bugzilla hoặc thông tin đăng nhập chưa đúng dạng.",
+  server: (message, server) => `Không kết nối được tới Bugzilla ở ${baseOf(server) || server}: ${message}`,
+  password: () => "Sai tài khoản hoặc mật khẩu Bugzilla.",
+  api_key: message => `API key không dùng được (${message}). Bạn kiểm tra lại, hoặc để trống ô API key.`,
+};
+
+// The account for the UI: no secrets, plus the given name it greets the user with ("" = "bạn").
+const accountView = account => account && { ...account, short: givenName(account.name) };
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -101,7 +113,32 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
           engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, cleanup: cfg.cleanup,
           engineInfo: Object.fromEntries(Object.entries(cfg.engines).map(([name, e]) => [name, { available: engineAvailable(e), type: engineType(name, e), model: e.model || "", effort: e.effort || "" }])),
           model: (cfg.engines[cfg.engine] || {}).model || "", effort: (cfg.engines[cfg.engine] || {}).effort || "",
+          account: accountView(kit.account()), bugzillaServer: kit.defaultServer(),
         });
+      }
+      if (route("GET", /^\/api\/account$/)) return send(res, 200, { account: accountView(kit.account()), server: kit.defaultServer() });
+      if (route("POST", /^\/api\/account\/login$/)) {
+        const body = await readBody(req);
+        const server = String(body.server || "").trim();
+        const login = String(body.login || "").trim();
+        const password = String(body.password || "");
+        if (!server || !login || !password) throw new HttpError(400, "Bạn nhập đủ địa chỉ Bugzilla, tài khoản và mật khẩu nhé.");
+        if (!baseOf(server)) throw new HttpError(400, "Địa chỉ Bugzilla cần bắt đầu bằng http:// hoặc https://.");
+        if (manager.bugzillaBusy()) throw new HttpError(409, BUSY);
+        let account;
+        try {
+          account = await kit.login({ server, login, password, apiKey: String(body.apiKey || "").trim() });
+        } catch (error) {
+          if (error.code === "ENOENT") throw new HttpError(500, `Không chạy được Python (${cfg.python}): bạn cài Python 3 rồi thử lại nhé.`);
+          const explain = LOGIN_ERRORS[error.reason] || LOGIN_ERRORS.server;
+          throw new HttpError(error.reason === "server" || !error.reason ? 502 : 400, explain(error.message, server));
+        }
+        return send(res, 200, { account: accountView(account) });
+      }
+      if (route("POST", /^\/api\/account\/logout$/)) {
+        if (manager.bugzillaBusy()) throw new HttpError(409, BUSY);
+        await kit.logout();
+        return send(res, 200, { account: null });
       }
       if (route("GET", /^\/api\/projects$/)) return send(res, 200, listProjects(cfg, await kit.productMap()));
       if (route("GET", /^\/api\/models$/)) {

@@ -123,6 +123,9 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 }
 .icon-btn:hover { border-color: #b6ff3b; color: #b6ff3b; }
 .game-btn { display: inline-flex; gap: 8px; width: auto; padding: 0 10px 0 8px; }
+.text-btn { width: auto; padding: 0 10px; font-size: 18px; white-space: nowrap; }
+.login-form { max-width: 620px; }
+.login-form .small-print { margin: 14px 0 0; font-size: 14px; }
 .game-btn .sprite { --s: 2px; filter: drop-shadow(2px 0 0 #7564d6) drop-shadow(-2px 0 0 #7564d6) drop-shadow(0 2px 0 #7564d6) drop-shadow(0 -2px 0 #7564d6); }
 .game-btn:hover .sprite { animation: hop .2s steps(2) infinite; }
 .topbar .button { --pc: #b6ff3b; box-shadow: 0 -3px 0 var(--pc), 0 3px 0 var(--pc), -3px 0 0 var(--pc), 3px 0 0 var(--pc); }
@@ -334,14 +337,14 @@ ul.plain li:last-child { border-bottom: 0; }
 label.field, div.field { display: block; margin-bottom: 16px; }
 .field > .label { display: block; font: 22px/1.1 var(--font-pixel); margin-bottom: 6px; }
 .field small { display: block; color: var(--muted); font-weight: 400; margin-top: 5px; }
-input[type=text], textarea, select {
+input[type=text], input[type=password], textarea, select {
   width: 100%; padding: 9px 11px; border: 2px solid var(--line); border-radius: 0; background: var(--field); color: var(--text); font: inherit;
   box-shadow: inset 3px 3px 0 color-mix(in srgb, var(--line) 12%, transparent); transition: box-shadow .04s steps(2);
 }
 select { appearance: none; padding-right: 32px; background: var(--field) var(--arrow) no-repeat right 11px center / 10px 6px; cursor: pointer; }
 select:disabled { opacity: .5; cursor: not-allowed; }
 textarea { resize: vertical; min-height: 64px; }
-input[type=text]:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 3px 3px 0 var(--accent); }
+input[type=text]:focus, input[type=password]:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 3px 3px 0 var(--accent); }
 ::placeholder { color: color-mix(in srgb, var(--muted) 75%, transparent); }
 .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
 .agent-row { grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr) minmax(130px, 1fr); }

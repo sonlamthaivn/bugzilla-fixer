@@ -522,6 +522,19 @@ test("continuing on the same engine resumes its session with the model picked", 
   assert.equal(manager.get(run.id).turns.at(-1).resumed, true);
 });
 
+test("a run needs the Bugzilla account signed in, on the server of its links", async () => {
+  const { cfg, kit, engines } = setup();
+  const manager = createRunManager({ cfg, kit, engines });
+  await assert.rejects(manager.create({ link: "101\nhttp://other.example/bugzilla/show_bug.cgi?id=5", project: "Game" }),
+    /thuộc Bugzilla http:\/\/other\.example\/bugzilla, còn bạn đang đăng nhập http:\/\/bz/);
+  const run = await manager.create({ link: "HTTP://BZ/show_bug.cgi?id=101", project: "Game" });
+  await waitFor(() => manager.get(run.id).status === "waiting", "waiting");
+  assert.equal(manager.bugzillaBusy(), false);
+  await kit.logout();
+  await assert.rejects(manager.create({ link: "101", project: "Game" }), error => error.status === 401 && /chưa đăng nhập Bugzilla/.test(error.message));
+  assert.equal(manager.list().length, 1);
+});
+
 test("unknown project and missing link are refused before anything runs", async () => {
   const { cfg, kit, engines } = setup();
   const manager = createRunManager({ cfg, kit, engines });

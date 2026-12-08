@@ -8,8 +8,7 @@ Trợ lý xưng "mình" và gọi bạn là "bạn". Comment gửi tester cũng 
 
 - Node.js 20 trở lên (không cần `npm install`: không có thư viện ngoài).
 - Python 3 (script của skill chỉ dùng thư viện chuẩn).
-- Tài khoản Bugzilla, lưu cho skill đi kèm repo (thư mục `skill/bugzilla-bugfix`):
-  `python3 skill/bugzilla-bugfix/scripts/bugzilla.py config set-server <url> --login <email> --password <mật-khẩu>`
+- Tài khoản Bugzilla của chính bạn: mở giao diện là gặp trang đăng nhập (xem *Đăng nhập Bugzilla*).
 - Ít nhất một agent CLI đã đăng nhập; agent chạy bằng tài khoản của bạn:
   - **Claude Code** (`claude`), mặc định;
   - **Codex** (`codex`; nếu không có trong PATH, server tự dùng bản đi kèm ChatGPT.app);
@@ -27,6 +26,16 @@ npm start                            # http://127.0.0.1:4870
 ```
 
 `npm run dev` tự khởi động lại khi sửa code server; `npm test` chạy test (không tốn token, không đụng Bugzilla).
+
+## Đăng nhập Bugzilla
+
+Mỗi người dùng tài khoản Bugzilla của mình. Lần đầu mở giao diện, bạn nhập:
+
+- **Địa chỉ Bugzilla**: ví dụ `http://bugzilla.example.com`, hoặc dán link một bug bất kỳ;
+- **Tài khoản** và **Mật khẩu**: như khi đăng nhập trang Bugzilla;
+- **API key** (không bắt buộc): tạo trong Bugzilla, *Preferences → API Keys*. Có key thì mình dùng key khi đọc và cập nhật bug, mật khẩu chỉ dùng để mở link danh sách bug (saved search).
+
+Mình kiểm tra tài khoản với Bugzilla rồi mới lưu. Góc trên hiện tên bạn và server đang dùng; nút **Đăng xuất** xoá tài khoản khỏi máy (địa chỉ server được giữ để lần sau khỏi gõ lại). Khi mình đang tải bug hoặc cập nhật Bugzilla thì chưa đăng xuất được. Đổi mật khẩu Bugzilla thì bạn đăng xuất rồi đăng nhập lại.
 
 ## Cách dùng
 
@@ -138,5 +147,6 @@ Chép `config.example.json` thành `config.json` (không đưa lên git) để �
 ## An toàn
 
 - Server chỉ nghe trên `127.0.0.1`: nó sửa repo trên máy và đăng comment lên Bugzilla bằng tài khoản của bạn. Nó cũng từ chối yêu cầu thay đổi đến từ trang web khác và yêu cầu mang tên host lạ, để một trang web bạn đang mở không thể tạo lượt hay cập nhật Bugzilla thay bạn. Mở giao diện bằng `http://127.0.0.1:4870` hoặc `http://localhost:4870`.
-- Mật khẩu Bugzilla chỉ nằm trong `~/.config/bugzilla-kit/config.json` của skill; server không đọc và không trả mật khẩu qua API.
+- Mật khẩu Bugzilla chỉ được lưu trong `~/.config/bugzilla-kit/config.json` (Windows: `%USERPROFILE%\.config\bugzilla-kit\config.json`), chỉ tài khoản máy của bạn đọc được. Lúc đăng nhập, mật khẩu đi từ trình duyệt qua server tới script của skill (qua stdin, không nằm trên dòng lệnh); server không lưu và không trả mật khẩu qua API.
+- Các lệnh REST gửi tài khoản trong tham số URL (có Bugzilla bỏ qua header). Nếu Bugzilla của bạn chạy `http://` (không mã hoá), nên dùng API key: mật khẩu khi đó không nằm trên các URL đó.
 - Agent được dặn không tự cập nhật Bugzilla và không commit; việc cập nhật do server làm bằng script của skill.
