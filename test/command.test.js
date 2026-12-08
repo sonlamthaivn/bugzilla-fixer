@@ -48,11 +48,16 @@ test("command: npm shims run their script with node, so a multi-line prompt pass
   assert.equal(withNode.node, `${NPM}\\node.exe`, "the node.exe npm put next to the shim");
 });
 
-test("command: other .bat/.cmd files go through cmd.exe, quoted and escaped; one line only", () => {
+test("command: other .bat/.cmd files go through cmd.exe, quoted and escaped twice (they parse %* again); one line only", () => {
   const r = resolveCommand("C:\\Tools\\old.bat", ["a b", 'say "hi" & exit'], WIN);
   assert.equal(r.cmd, ENV.ComSpec);
   assert.equal(r.verbatim, true);
-  assert.deepEqual(r.args, ["/d", "/s", "/c", '"C:\\Tools\\old.bat ^"a^ b^" ^"say^ \\^"hi\\^"^ ^&^ exit^""']);
+  assert.deepEqual(r.args, ["/d", "/s", "/c", '"C:\\Tools\\old.bat ^^^"a^^^ b^^^" ^^^"say^^^ \\^^^"hi\\^^^"^^^ ^^^&^^^ exit^^^""']);
+  // A link that tries to close the quoting: no & is left unescaped after cmd.exe's first parse.
+  const link = 'http://bz/buglist.cgi?a=1&b="&calc&"';
+  const line = resolveCommand("C:\\Tools\\old.bat", [link], WIN).args[3];
+  const firstParse = line.slice(1, -1).replace(/\^(.)/g, "$1");
+  assert.doesNotMatch(firstParse.replace(/\^./g, ""), /[&|<>"]/, "every special character and quote is still escaped for the batch file");
   assert.throws(() => resolveCommand("C:\\Tools\\old.bat", ["two\nlines"], WIN), /nhiều dòng/);
 });
 

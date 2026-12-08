@@ -171,6 +171,10 @@ test("engine commands: codex writes only to the work dir, antigravity gets the p
   const settings = JSON.parse(agy.args[agy.args.indexOf("--settings") + 1]);
   assert.equal(settings.agentMode, "auto");
   for (const rule of ["command(python3)", "write_file(/repo)", "write_file(/w)"]) assert.ok(settings.permissions.allow.includes(rule), rule);
-  assert.match(agy.logFile, /^\/w\/agy-\d+\.log$/);
+  assert.match(agy.logFile, /^[\\/]w[\\/]agy-\d+\.log$/);
+  // Claude: the user's `allow` rules come on top of allowedTools.
+  const own = createEngines({ ...cfg, engines: { ...cfg.engines, claude: { ...cfg.engines.claude, allowedTools: ["Read"], allow: ["Bash(npm run build:*)", "Read"] } } });
+  const tools = own.command("claude", { workDir: "/w", prompt: "p" }).args;
+  assert.deepEqual(tools.slice(tools.indexOf("--allowedTools") + 1), ["Read", "Bash(npm run build:*)"]);
   assert.equal(agy.args[agy.args.indexOf("--log-file") + 1], agy.logFile);
 });

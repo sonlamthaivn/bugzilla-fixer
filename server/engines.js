@@ -74,8 +74,10 @@ export function buildClaudeArgs(engine, { resume, addDirs = [] } = {}) {
   if (engine.maxBudgetUsd) args.push("--max-budget-usd", String(engine.maxBudgetUsd));
   if (resume) args.push("--resume", resume);
   for (const dir of addDirs) args.push("--add-dir", dir);
-  // Variadic list last, so it cannot swallow other arguments; the prompt arrives on stdin.
-  if (engine.allowedTools && engine.allowedTools.length) args.push("--allowedTools", ...engine.allowedTools);
+  // Variadic list last, so it cannot swallow other arguments; the prompt arrives on stdin. `allow`:
+  // the user's own rules, added to allowedTools rather than replacing it.
+  const tools = [...new Set([...(engine.allowedTools || []), ...(engine.allow || [])])];
+  if (tools.length) args.push("--allowedTools", ...tools);
   return args;
 }
 

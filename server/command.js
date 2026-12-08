@@ -2,7 +2,7 @@
 // Windows: a command is looked up with PATHEXT (npm puts `claude`, `claude.cmd` and `claude.ps1` side
 // by side; only the .cmd runs). npm's .cmd shims are read and their node script (or exe) is run
 // directly, without cmd.exe, so prompts and paths pass unchanged. Any other .cmd/.bat goes through
-// cmd.exe with its quoting, one-line arguments only. A process is stopped with its children.
+// cmd.exe with its quoting, escaped twice, one-line arguments only. A process is stopped with its children.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -43,7 +43,8 @@ export function shimTarget(file, { read = f => fs.readFileSync(f, "utf8"), exist
 }
 
 // cmd.exe quoting (as cross-spawn does it): each argument quoted for the C runtime, then every cmd
-// metacharacter escaped with ^, twice for node_modules/.bin shims, which expand %* once more.
+// metacharacter escaped with ^, twice when the file is a batch script: its %* (or %1) is parsed once
+// more inside it, where a quote in a link ("&cmd&") would otherwise end the quoting and run cmd.
 const META = /([()\][%!^"`<>&|;, *?])/g;
 function cmdArg(arg, twice) {
   let text = String(arg);
@@ -61,8 +62,7 @@ export function resolveCommand(bin, args = [], { platform = process.platform, en
   const target = shimTarget(file, { read, exists });
   if (target && /\.exe$/i.test(target.file)) return { cmd: target.file, args };
   if (target && /\.[cm]?js$/i.test(target.file)) return { cmd: target.node || process.execPath, args: [target.file, ...args] };
-  const twice = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(file);
-  const line = [path.win32.normalize(file).replace(META, "^$1"), ...args.map(a => cmdArg(a, twice))].join(" ");
+  const line = [path.win32.normalize(file).replace(META, "^$1"), ...args.map(a => cmdArg(a, true))].join(" ");
   return { cmd: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
 }
 

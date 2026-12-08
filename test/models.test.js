@@ -5,10 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { createModelCatalog } from "../server/models.js";
 
-// Executable stand-ins that speak each CLI's protocol; each run appends a line to calls.log.
+// Executable stand-ins that speak each CLI's protocol; each run appends a line to calls.log. Windows
+// runs no shebang: there the stand-in is a script with an npm-style .cmd shim next to it.
 function fakeBin(dir, name, body) {
   const file = path.join(dir, name);
-  fs.writeFileSync(file, `#!${process.execPath}\nrequire("fs").appendFileSync(${JSON.stringify(path.join(dir, "calls.log"))}, ${JSON.stringify(name)} + " " + process.argv.slice(2).join(" ") + "\\n");\n${body}`);
+  const code = `require("fs").appendFileSync(${JSON.stringify(path.join(dir, "calls.log"))}, ${JSON.stringify(name)} + " " + process.argv.slice(2).join(" ") + "\\n");\n${body}`;
+  if (process.platform === "win32") {
+    fs.writeFileSync(file + ".js", code);
+    fs.writeFileSync(file + ".cmd", `@"%~dp0\\${name}.js" %*\r\n`);
+    return file;
+  }
+  fs.writeFileSync(file, `#!${process.execPath}\n${code}`);
   fs.chmodSync(file, 0o755);
   return file;
 }

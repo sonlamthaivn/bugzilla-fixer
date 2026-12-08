@@ -1,0 +1,29 @@
+# npm test and the skill's selftest on the three systems devs use. No secrets, no real Bugzilla:
+# both suites run against fakes on loopback.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - run: npm test
+      - run: python skill/bugzilla-bugfix/scripts/selftest.py

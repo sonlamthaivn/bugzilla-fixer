@@ -71,13 +71,16 @@ function defaults() {
         effort: "",
         permissionMode: "auto",
         allowedTools: DEFAULT_ALLOWED_TOOLS,
+        // Your own rules, added to allowedTools (setting allowedTools replaces the whole list):
+        // e.g. ["Bash(npm run build:*)"].
+        allow: [],
         maxBudgetUsd: null,
       },
       // Codex CLI (`codex exec --json`). sandbox: read-only | workspace-write | danger-full-access.
       // workspace-write lets it edit the repo and the run's work dir, with no network.
       codex: {
         bin: firstExisting([
-          path.join(HOME, ".local/bin/codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
+          path.join(HOME, ".local/bin/codex"), path.join(HOME, ".local/bin/codex.exe"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
           "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
         ], "codex"),
         model: "",
