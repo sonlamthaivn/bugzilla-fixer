@@ -1162,6 +1162,11 @@ function renderRun(run) {
 
 function openRun(id) {
   main.innerHTML = loading();
+  if (!document.hidden) watchRun(id); // else when the page shows (resumeLive)
+}
+
+// The run's live stream: its state first, then every change and log line.
+function watchRun(id) {
   source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
   let lastStatus = null; // status seen on this page: a change while watching gets a reaction
   let lastAsks = 0; // permission requests seen: a new one gets a toast
@@ -1433,6 +1438,32 @@ function route() {
 let refreshTimer = null;
 const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshAll, 200); };
 
+// "Something changed" from the server, for the sidebar, the overview and the game note.
+let events = null;
+function listen() {
+  events = new EventSource("/api/events");
+  let connected = false;
+  events.addEventListener("change", scheduleRefresh);
+  events.addEventListener("hello", () => { if (connected) scheduleRefresh(); connected = true; }); // reconnected after a restart
+}
+
+// A browser opens at most six connections to this server, and each page holds two event streams. A
+// page that is hidden (another tab, minimised) or kept in the back/forward cache lets them go, so the
+// visible page's requests (Cho phép, say) never queue behind them; they come back when it shows again.
+let started = false;
+function pauseLive() {
+  if (source) { source.close(); source = null; }
+  if (events) { events.close(); events = null; }
+}
+function resumeLive() {
+  if (!started || document.hidden) return;
+  if (!events) { listen(); scheduleRefresh(); }
+  if (!source && view.name === "run") watchRun(view.id);
+}
+document.addEventListener("visibilitychange", () => (document.hidden ? pauseLive() : resumeLive()));
+window.addEventListener("pagehide", pauseLive);
+window.addEventListener("pageshow", event => { if (event.persisted) resumeLive(); });
+
 // The game window's last line: what the runs are doing while the user plays.
 function gameNote(o) {
   const running = o.projects.filter(p => p.active).length;
@@ -1485,10 +1516,8 @@ gameButton.addEventListener("click", () => openGame(gameButton));
   setGameNote(gameNote(overview));
   account = config.account;
   renderAccount();
-  const events = new EventSource("/api/events");
-  let connected = false;
-  events.addEventListener("change", scheduleRefresh);
-  events.addEventListener("hello", () => { if (connected) scheduleRefresh(); connected = true; }); // reconnected after a restart
+  if (!document.hidden) listen();
+  started = true;
   window.addEventListener("hashchange", route);
   route();
 })();
