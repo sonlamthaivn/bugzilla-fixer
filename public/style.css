@@ -125,6 +125,13 @@ a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-under
 .game-btn { display: inline-flex; gap: 8px; width: auto; padding: 0 10px 0 8px; }
 .text-btn { width: auto; padding: 0 10px; font-size: 18px; white-space: nowrap; }
 .login-form { max-width: 620px; }
+.input-row { display: flex; gap: 10px; align-items: stretch; margin-top: 12px; }
+.field .input-row { margin-top: 0; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row .button { flex: none; }
+.roots li { justify-content: space-between; flex-wrap: nowrap; }
+.roots code { overflow-wrap: anywhere; }
+.panel h4 { margin: 20px 0 6px; font: 22px/1.1 var(--font-pixel); font-weight: 400; }
 .login-form .small-print { margin: 14px 0 0; font-size: 14px; }
 .game-btn .sprite { --s: 2px; filter: drop-shadow(2px 0 0 #7564d6) drop-shadow(-2px 0 0 #7564d6) drop-shadow(0 2px 0 #7564d6) drop-shadow(0 -2px 0 #7564d6); }
 .game-btn:hover .sprite { animation: hop .2s steps(2) infinite; }

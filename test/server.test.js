@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { createServer } from "../server/index.js";
 import { setup } from "./helpers.js";
 
@@ -197,6 +199,43 @@ test("API: signing in or out waits while Bugzilla is in use", async () => {
     assert.equal((await post("/api/account/login", { server: "http://bz", login: "me@example.com", password: "pw" })).status, 409);
     assert.ok(ctx.kit.account(), "still signed in");
     assert.equal(ctx.calls.login.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("API: settings keep the game folders in the settings file; the folder dialog answers with a path", async () => {
+  const ctx = setup();
+  const titles = [];
+  const picker = { pick: async title => { titles.push(title); return ctx.repo; } };
+  const { server } = createServer({ cfg: ctx.cfg, kit: ctx.kit, engines: ctx.engines, picker });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (p, body) => {
+    const res = await fetch(base + p, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    assert.deepEqual((await call("/api/pick-folder", { purpose: "project" })).body, { path: ctx.repo });
+    assert.equal(titles[0], "Chọn thư mục repo game của dự án");
+    assert.deepEqual((await call("/api/settings")).body.projects.map(p => p.name), ["Game"]);
+
+    assert.match((await call("/api/settings", { projectRoots: ["games"] })).body.error, /đường dẫn đầy đủ/);
+    assert.match((await call("/api/settings", { projectRoots: [path.join(ctx.tmp, "missing")] })).body.error, /Không thấy thư mục/);
+    assert.equal(fs.existsSync(ctx.cfg.settingsFile), false, "nothing written for a refused list");
+
+    const games = path.join(ctx.tmp, "games");
+    for (const name of ["b-game", "a-game", "notes"]) fs.mkdirSync(path.join(games, name, name === "notes" ? "" : ".git"), { recursive: true });
+    fs.writeFileSync(ctx.cfg.settingsFile, JSON.stringify({ port: 4999 }));
+    const saved = await call("/api/settings", { projectRoots: [games, games + path.sep] });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body.projectRoots, [games]);
+    assert.deepEqual(saved.body.projects.map(p => p.name), ["a-game", "b-game"]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(ctx.cfg.settingsFile, "utf8")), { port: 4999, projectRoots: [games] }, "other settings stay");
+    assert.deepEqual((await call("/api/projects")).body.map(p => p.name), ["a-game", "b-game"]);
+
+    const single = await call("/api/settings", { projectRoots: [ctx.repo] });
+    assert.deepEqual(single.body.projects.map(p => p.name), ["Game"], "a picked repo is a project itself");
   } finally {
     server.close();
   }

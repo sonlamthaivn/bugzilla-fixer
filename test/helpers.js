@@ -12,7 +12,8 @@ export function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bugzilla-fixer-"));
   const repo = path.join(tmp, "Game");
   fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-  const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0 });
+  // settingsFile: never the developer's own config.json.
+  const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0, settingsFile: path.join(tmp, "config.json") });
   cfg.engines.mock2 = { ...cfg.engines.mock, type: "mock" }; // a second engine to switch to
   const calls = { apply: [], map: [], plans: [], login: [] };
   // limitOnce: the next fetched run's agent stops on a usage limit after deciding one bug.

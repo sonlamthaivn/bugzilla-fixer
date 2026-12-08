@@ -1,5 +1,5 @@
-// Local game repos: git folders one level under the configured roots, plus repos already mapped
-// to a Bugzilla product in the kit config.
+// Local game repos: the configured roots that are git folders and the git folders one level under
+// them, plus repos already mapped to a Bugzilla product in the kit config.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,6 +13,7 @@ export function branchOf(dir) {
 export function listProjects(cfg, productMap = {}) {
   const found = new Map();
   for (const root of cfg.projectRoots) {
+    if (fs.existsSync(path.join(root, ".git"))) found.set(root, { name: path.basename(root), path: root, products: [] });
     let entries = [];
     try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) {

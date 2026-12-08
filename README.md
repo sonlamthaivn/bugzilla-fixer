@@ -21,9 +21,10 @@ Trợ lý xưng "mình" và gọi bạn là "bạn". Comment gửi tester cũng 
 ```bash
 git clone <địa-chỉ-repo> tro-ly-fix-bug
 cd tro-ly-fix-bug
-cp config.example.json config.json   # rồi đặt "projectRoots" là thư mục chứa các repo game
-npm start                            # http://127.0.0.1:4870
+npm start      # mở http://127.0.0.1:4870
 ```
+
+Lần đầu mở giao diện: đăng nhập Bugzilla, rồi ở trang **Cài đặt** bấm **+ Chọn thư mục…** để chọn thư mục chứa các repo game (hoặc chính một repo game). Hộp chọn thư mục là của máy bạn (Finder trên macOS, hộp thoại Windows); nếu không thấy nó hiện lên, xem sau cửa sổ trình duyệt. Mình gợi ý các repo git nằm ngay trong thư mục đó.
 
 `npm run dev` tự khởi động lại khi sửa code server; `npm test` chạy test (không tốn token, không đụng Bugzilla).
 
@@ -39,7 +40,7 @@ Mình kiểm tra tài khoản với Bugzilla rồi mới lưu. Góc trên hiện
 
 ## Cách dùng
 
-1. **Sửa bug mới**: dán link Bugzilla (một bug, nhiều bug mỗi dòng một link, hoặc link list/saved search), nhập tên dự án (gợi ý từ các repo git trong các thư mục `projectRoots`; để trống thì dùng repo đã gắn với product), thêm yêu cầu nếu muốn, chọn engine / model / effort, bấm **▶ Bắt đầu sửa bug**.
+1. **Sửa bug mới**: dán link Bugzilla (một bug, nhiều bug mỗi dòng một link, hoặc link list/saved search), nhập tên dự án (gợi ý từ các repo git trong các thư mục ở trang **Cài đặt**, hoặc bấm **Chọn…** để chọn thẳng thư mục repo; để trống thì dùng repo đã gắn với product), thêm yêu cầu nếu muốn, chọn engine / model / effort, bấm **▶ Bắt đầu sửa bug**.
    - Danh sách model lấy thẳng từ CLI của từng engine, giống bộ chọn model trong VS Code, không tốn token: Claude Code (lệnh `initialize` của chế độ stream-json), Codex (`codex app-server`, `model/list`), Antigravity (`agy models`). Ô Effort chỉ hiện các mức model đó hỗ trợ (Antigravity ghi sẵn effort trong tên model).
    - **Mặc định** = model trong cấu hình của chính CLI (với Codex là `~/.codex/config.toml`). **Khác…** để gõ tên model tuỳ ý; **↻ tải lại** khi vừa cập nhật CLI.
 2. Server tải bug bằng script của skill, rồi chạy agent trong repo game. Log hiện trực tiếp: bước, lệnh agent chạy, lỗi, chi phí.
@@ -135,7 +136,7 @@ Trong lúc agent làm việc (lượt đang tải bug, sửa hoặc cập nhật
 
 ## Tuỳ chỉnh
 
-Chép `config.example.json` thành `config.json` (không đưa lên git) để đổi cổng, thư mục dự án, model, effort, chế độ quyền của agent, giới hạn chi phí mỗi vòng (`maxBudgetUsd`), v.v.
+Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa lên git). Muốn đổi thêm cổng, model, effort, chế độ quyền của agent, giới hạn chi phí mỗi vòng (`maxBudgetUsd`), v.v. thì sửa `config.json`, lấy `config.example.json` làm mẫu, rồi khởi động lại.
 
 - `permissionMode: "auto"` (mặc định): lệnh trong danh sách cho phép chạy ngay, lệnh khác do bộ phân loại an toàn của Claude Code quyết định. Nếu agent hay bị từ chối lệnh cần thiết, thêm lệnh đó vào `allowedTools` hoặc đổi sang `acceptEdits`.
 - **Codex**: chạy `codex exec --json` với sandbox `workspace-write` (sửa được repo game và thư mục làm việc của lượt, không có mạng). Đổi bằng `engines.codex.sandbox`. Codex chỉ báo số token, không báo chi phí USD.

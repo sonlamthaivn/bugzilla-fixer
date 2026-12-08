@@ -40,7 +40,8 @@ function defaults() {
     host: "127.0.0.1",
     port: 4870,
     dataDir: path.join(ROOT, "data"),
-    // Folders holding the game repos: each git folder one level down is offered as a project.
+    // Folders holding the game repos: each git folder one level down (and the folder itself, if it is
+    // one) is offered as a project. The settings page edits this list.
     projectRoots: [],
     // The skill ships with this repo; point elsewhere only to try another copy of it.
     skillDir: path.join(ROOT, "skill", "bugzilla-bugfix"),
@@ -100,11 +101,13 @@ function defaults() {
   };
 }
 
+// The user's settings file: config.json next to the code (git-ignored). The settings page writes it too.
+const readSettings = file => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {});
+
 export function loadConfig(overrides = {}) {
   const cfg = defaults();
-  const file = path.join(ROOT, "config.json");
-  let user = {};
-  if (fs.existsSync(file)) user = JSON.parse(fs.readFileSync(file, "utf8"));
+  const file = overrides.settingsFile || path.join(ROOT, "config.json");
+  const user = readSettings(file);
   for (const source of [user, overrides]) {
     for (const [key, value] of Object.entries(source)) {
       if (key === "engines" && value && typeof value === "object") {
@@ -124,5 +127,14 @@ export function loadConfig(overrides = {}) {
     if (engine.bin) engine.bin = expandHome(engine.bin);
     if (engine.script) engine.script = expandHome(engine.script);
   }
+  cfg.settingsFile = file;
   return cfg;
+}
+
+// Writes the given keys into the settings file, keeping everything else the user put there.
+export function saveSettings(cfg, changes) {
+  const next = { ...readSettings(cfg.settingsFile), ...changes };
+  const tmp = `${cfg.settingsFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
+  fs.renameSync(tmp, cfg.settingsFile);
 }

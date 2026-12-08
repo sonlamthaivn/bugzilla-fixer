@@ -5,13 +5,14 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ROOT, loadConfig } from "./config.js";
+import { ROOT, expandHome, loadConfig, saveSettings } from "./config.js";
 import { baseOf, createKit } from "./kit.js";
 import { createEngines, engineAvailable, engineType } from "./engines.js";
 import { createRunManager, HttpError } from "./runs.js";
 import { listProjects } from "./projects.js";
 import { createModelCatalog } from "./models.js";
 import { givenName } from "./voice.js";
+import { createPicker } from "./picker.js";
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -24,6 +25,24 @@ const LOGIN_ERRORS = {
   password: () => "Sai tài khoản hoặc mật khẩu Bugzilla.",
   api_key: message => `API key không dùng được (${message}). Bạn kiểm tra lại, hoặc để trống ô API key.`,
 };
+
+const PICK_TITLES = { roots: "Chọn thư mục chứa các repo game", project: "Chọn thư mục repo game của dự án" };
+
+// Folders typed or picked for projectRoots: absolute, existing folders, each once.
+function checkRoots(list) {
+  if (!Array.isArray(list) || list.length > 50) throw new HttpError(400, "Danh sách thư mục không hợp lệ.");
+  const roots = [];
+  for (const item of list) {
+    const typed = expandHome(String(item || "").trim());
+    if (!path.isAbsolute(typed)) throw new HttpError(400, `Cần đường dẫn đầy đủ (bắt đầu bằng / hoặc ổ đĩa như D:\\): ${item}`);
+    const dir = path.resolve(typed);
+    let stat = null;
+    try { stat = fs.statSync(dir); } catch { /* missing */ }
+    if (!stat || !stat.isDirectory()) throw new HttpError(400, `Không thấy thư mục: ${dir}`);
+    if (!roots.includes(dir)) roots.push(dir);
+  }
+  return roots;
+}
 
 // The account for the UI: no secrets, plus the given name it greets the user with ("" = "bạn").
 const accountView = account => account && { ...account, short: givenName(account.name) };
@@ -92,11 +111,13 @@ function openStream(req, res) {
   };
 }
 
-export function createServer({ cfg = loadConfig(), kit, engines, manager, models } = {}) {
+export function createServer({ cfg = loadConfig(), kit, engines, manager, models, picker } = {}) {
   kit = kit || createKit(cfg);
   engines = engines || createEngines(cfg);
   manager = manager || createRunManager({ cfg, kit, engines });
   models = models || createModelCatalog(cfg);
+  picker = picker || createPicker();
+  const settingsView = async () => ({ projectRoots: cfg.projectRoots, settingsFile: cfg.settingsFile, projects: listProjects(cfg, await kit.productMap()) });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -113,7 +134,7 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
           engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, cleanup: cfg.cleanup,
           engineInfo: Object.fromEntries(Object.entries(cfg.engines).map(([name, e]) => [name, { available: engineAvailable(e), type: engineType(name, e), model: e.model || "", effort: e.effort || "" }])),
           model: (cfg.engines[cfg.engine] || {}).model || "", effort: (cfg.engines[cfg.engine] || {}).effort || "",
-          account: accountView(kit.account()), bugzillaServer: kit.defaultServer(),
+          account: accountView(kit.account()), bugzillaServer: kit.defaultServer(), platform: process.platform,
         });
       }
       if (route("GET", /^\/api\/account$/)) return send(res, 200, { account: accountView(kit.account()), server: kit.defaultServer() });
@@ -141,6 +162,20 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
         return send(res, 200, { account: null });
       }
       if (route("GET", /^\/api\/projects$/)) return send(res, 200, listProjects(cfg, await kit.productMap()));
+      if (route("GET", /^\/api\/settings$/)) return send(res, 200, await settingsView());
+      if (route("POST", /^\/api\/settings$/)) {
+        const body = await readBody(req);
+        if (body.projectRoots !== undefined) {
+          const roots = checkRoots(body.projectRoots);
+          saveSettings(cfg, { projectRoots: roots });
+          cfg.projectRoots = roots;
+        }
+        return send(res, 200, await settingsView());
+      }
+      if (route("POST", /^\/api\/pick-folder$/)) {
+        const { purpose } = await readBody(req);
+        return send(res, 200, { path: await picker.pick(PICK_TITLES[purpose] || PICK_TITLES.roots) });
+      }
       if (route("GET", /^\/api\/models$/)) {
         const engine = url.searchParams.get("engine") || cfg.engine;
         if (!cfg.engines[engine]) throw new HttpError(400, `Engine "${engine}" chưa được cấu hình.`);

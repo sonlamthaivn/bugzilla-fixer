@@ -311,6 +311,7 @@ function renderSidebar() {
   const o = overview || { projects: [], orphans: [], storage: {} };
   paint(`
     <a class="nav-link ${view.name === "home" ? "active" : ""}" href="#/">Tổng quan</a>
+    <a class="nav-link ${view.name === "settings" ? "active" : ""}" href="#/settings">Cài đặt</a>
     <h2>Dự án</h2>
     <ul class="projects">${o.projects.map(p => `
       <li>
@@ -557,9 +558,10 @@ function renderNew(prefill = {}) {
         <textarea name="link" rows="3" required placeholder="http://bugzilla…/show_bug.cgi?id=12345 hoặc …/buglist.cgi?… (nhiều link: mỗi dòng một link)">${esc(prefill.link || "")}</textarea>
       </label>
       <label class="field"><span class="label">Dự án trên máy</span>
-        <input type="text" name="project" list="project-list" value="${esc(prefill.project || "")}" placeholder="Tên thư mục (vd: my-game) hoặc đường dẫn">
+        <span class="input-row"><input type="text" name="project" list="project-list" value="${esc(prefill.project || "")}" placeholder="Tên thư mục (vd: my-game) hoặc đường dẫn">
+          <button type="button" class="button ghost" data-do="pick-project" title="Mở hộp chọn thư mục của máy">Chọn…</button></span>
         <datalist id="project-list">${localProjects.map(p => `<option value="${esc(p.name)}">${esc(p.path)}${p.branch ? " · " + esc(p.branch) : ""}${p.products.length ? " · " + esc(p.products.join(", ")) : ""}</option>`).join("")}</datalist>
-        <small>Để trống: dùng repo đã gắn với product của bug (nếu có).</small>
+        <small>Để trống: dùng repo đã gắn với product của bug (nếu có).${config.projectRoots.length ? "" : ` Mẹo: vào <a href="#/settings">Cài đặt</a> chọn thư mục chứa các repo game để mình gợi ý dự án.`}</small>
       </label>
       <div class="field"><span class="label">Dặn dò thêm (tuỳ chọn)</span>
         ${imgField("new:request", `<textarea name="request" rows="3" data-draft="new:request" placeholder="Ví dụ: chỉ sửa bug UI; không đổi trạng thái bug màn Shop; ưu tiên bug Major…">${esc(drafts.get("new:request", ""))}</textarea>`)}
@@ -729,7 +731,9 @@ async function submitLogin(form) {
     config.bugzillaServer = account.server;
     renderAccount();
     toast(`Chào ${who()}! Bạn đã đăng nhập Bugzilla.`, "ok");
-    route(); // the page the user asked for before signing in
+    // First time on this machine: the game folders next. Otherwise the page asked for before signing in.
+    if (!config.projectRoots.length && !localProjects.length && location.hash !== "#/settings") location.hash = "#/settings";
+    else route();
   } catch (e) {
     if (!form.isConnected) return;
     error.textContent = e.message;
@@ -749,17 +753,72 @@ function renderAccount() {
   logoutButton.hidden = !account;
 }
 
-logoutButton.addEventListener("click", () => {
+function logout(button) {
   const running = overview && overview.projects.some(p => p.active);
-  if (!confirm(`Đăng xuất tài khoản Bugzilla ${account.login}?${running ? "\nĐang có lượt chạy: lượt đó chỉ cập nhật được Bugzilla khi bạn đăng nhập lại." : ""}`)) return;
-  withBusy(logoutButton, async () => {
+  if (!confirm(`Đăng xuất tài khoản Bugzilla ${account.login}?${running ? "\nĐang có lượt chạy: lượt đó chỉ cập nhật được Bugzilla khi bạn đăng nhập lại." : ""}`)) return undefined;
+  return withBusy(button, async () => {
     await api("/account/logout", { method: "POST" });
     config.account = account = null;
     renderAccount();
     toast("Bạn đã đăng xuất Bugzilla.", "ok");
     route();
   });
-});
+}
+logoutButton.addEventListener("click", () => logout(logoutButton));
+
+// ---- settings: the game folders (picked with the system's dialog), the agents, the account ----------
+
+function renderSettings(data) {
+  const roots = data.projectRoots || [];
+  const engines = (config.engines || []).filter(e => engineType(e) !== "mock");
+  const example = config.platform === "win32" ? "D:\\Games" : "~/Games";
+  paint(`
+    <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Cài đặt</h1>
+      <div class="tag">${roots.length ? "Mọi thứ trên máy bạn." : "Còn một bước nữa thôi!"}</div>
+      <p class="muted">${roots.length ? "Thư mục mình tìm repo game, các agent trên máy và tài khoản Bugzilla."
+        : "Bạn chọn thư mục chứa các repo game (hoặc chính một repo game) để mình gợi ý dự án khi bạn dán link."}</p></div></div></div>
+    <section class="panel">
+      <h3>Thư mục chứa các repo game</h3>
+      ${roots.length ? `<ul class="plain roots">${roots.map(r => `<li><code>${esc(r)}</code>
+        <button type="button" class="button ghost small" data-do="remove-root" data-root="${esc(r)}">Bỏ</button></li>`).join("")}</ul>`
+        : `<p class="muted">Chưa có thư mục nào.</p>`}
+      <div class="actions"><button type="button" class="button cta" data-do="pick-root">+ Chọn thư mục…</button></div>
+      <div class="input-row"><input type="text" name="root" placeholder="hoặc dán đường dẫn, ví dụ ${esc(example)}" spellcheck="false">
+        <button type="button" class="button ghost" data-do="add-root">Thêm</button></div>
+      <h4>Dự án mình thấy (${data.projects.length})</h4>
+      ${data.projects.length ? `<ul class="plain">${data.projects.map(p => `<li><b>${esc(p.name)}</b>
+        <span class="muted">${esc(p.path)}${p.branch ? " · " + esc(p.branch) : ""}</span></li>`).join("")}</ul>`
+        : `<p class="muted">Chưa thấy repo git nào. Mình tìm trong chính thư mục bạn chọn và các thư mục con trực tiếp của nó.</p>`}
+    </section>
+    <section class="panel">
+      <h3>Agent trên máy</h3>
+      <ul class="plain">${engines.map(e => {
+        const ok = ((config.engineInfo || {})[e] || {}).available !== false;
+        return `<li>${badge(ok ? "done" : "error", ok ? "đã cài" : "chưa cài")} <b>${esc(engineLabel(e))}</b></li>`;
+      }).join("")}</ul>
+      <p class="muted">Agent chạy bằng tài khoản của chính bạn. Cài và đăng nhập CLI của agent theo README, rồi khởi động lại trợ lý.</p>
+    </section>
+    <section class="panel">
+      <h3>Tài khoản Bugzilla</h3>
+      <p><b>${esc(account.name || account.login)}</b> <span class="muted">${esc(account.login)} · ${esc(account.server)}${account.apiKey ? " · có API key" : ""}</span></p>
+      <div class="actions"><button type="button" class="button ghost" data-do="logout">Đăng xuất</button></div>
+    </section>
+    ${roots.length ? `<div class="actions"><a class="button cta" href="#/new">▶ Sửa bug thôi</a></div>` : ""}`);
+}
+
+async function saveRoots(roots) {
+  const data = await api("/settings", { method: "POST", body: { projectRoots: roots } });
+  config.projectRoots = data.projectRoots;
+  localProjects = data.projects;
+  if (view.name === "settings") renderSettings(data);
+  toast(`Đã lưu. Mình thấy ${data.projects.length} dự án.`, "ok");
+}
+
+// The system's folder dialog opens on this machine; the browser waits for the answer (null: cancelled).
+async function pickFolder(purpose) {
+  toast("Mình đã mở hộp chọn thư mục (nếu không thấy, nó có thể nằm sau cửa sổ trình duyệt).");
+  return (await api("/pick-folder", { method: "POST", body: { purpose } })).path;
+}
 
 // ---- run ----------------------------------------------------------------------------------------
 
@@ -1182,6 +1241,25 @@ async function perform(action, el) {
         toast(list.error ? `Không lấy được danh sách model: ${list.error}` : `${engineLabel(engine)}: ${list.models.length} model.`, list.error ? "error" : "ok");
       });
     }
+    case "logout":
+      return logout(el);
+    case "pick-root":
+      return withBusy(el, async () => {
+        const folder = await pickFolder("roots");
+        if (folder) await saveRoots([...config.projectRoots, folder]);
+      });
+    case "add-root": {
+      const input = main.querySelector("input[name=root]");
+      if (!input.value.trim()) return toast("Bạn dán đường dẫn thư mục vào ô trước nhé.", "error");
+      return withBusy(el, () => saveRoots([...config.projectRoots, input.value.trim()]));
+    }
+    case "remove-root":
+      return withBusy(el, () => saveRoots(config.projectRoots.filter(r => r !== d.root)));
+    case "pick-project":
+      return withBusy(el, async () => {
+        const folder = await pickFolder("project");
+        if (folder && el.isConnected) el.closest("form").project.value = folder;
+      });
     case "filter":
       projectFilter = d.filter;
       if (projectData) {
@@ -1244,6 +1322,11 @@ function route() {
     view = { name: "project", key: m[1] };
     if (projectData && projectData.key === m[1]) renderProject(projectData); else main.innerHTML = loading();
     loadProject(m[1]);
+  } else if (hash === "#/settings") {
+    view = { name: "settings" };
+    main.innerHTML = loading();
+    api("/settings").then(data => { if (view.name === "settings") renderSettings(data); })
+      .catch(error => { if (view.name === "settings") main.innerHTML = `<div class="panel error-box">${esc(error.message)}</div>`; });
   } else if (hash.startsWith("#/new")) {
     view = { name: "new" };
     renderNew(pendingPrefill || {});
