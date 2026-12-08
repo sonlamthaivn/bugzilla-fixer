@@ -27,6 +27,10 @@ spec.loader.exec_module(bz)
 
 ME = "dev@example.com"
 STATE = {"puts": [], "bugs": {}, "comments": {}, "atts": {}}
+# Bugzilla's sessions, kept across tests: the tokens it takes ("<user id>-<login cookie>"), every REST URL
+# it was sent and how many times its login form was posted. take: False = a server that takes no token.
+SESSIONS = {"tokens": set(), "next": 1, "urls": [], "posts": 0, "take": True}
+DEAD = "The cookies or token provide were not valid or have expired. You may login again to get new cookies or a new token."
 WORKFLOW = [
     ("CONFIRMED", True, ["IN_PROGRESS", "RESOLVED", "CLOSED"]),
     ("IN_PROGRESS", True, ["CONFIRMED", "RESOLVED"]),
@@ -74,17 +78,23 @@ class Handler(BaseHTTPRequestHandler):
         error page: locked@ and gone@ are locked and disabled accounts, the password "almost" gets the warning."""
         if method == "GET":
             body = b'<form><input type="hidden" name="Bugzilla_login_token" value="tok"></form>'
-            cookie = "Bugzilla_login_request_cookie=r1; Path=/"
+            cookies = ["Bugzilla_login_request_cookie=r1; Path=/"]
         else:
+            SESSIONS["posts"] += 1
             form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
             who, password = form.get("Bugzilla_login", [""])[0], form.get("Bugzilla_password", [""])[0]
             good = (who, password, form.get("Bugzilla_login_token")) == (ME, "pw", ["tok"])
             page = (self.LOCKED if who.startswith("locked@") else self.DISABLED if who.startswith("gone@")
                     else self.INVALID % (self.WARNING if password == "almost" else ""))
-            body, cookie = ("<html>welcome</html>" if good else page).encode(), "Bugzilla_logincookie=c1; Path=/" if good else None
+            body, cookies = ("<html>welcome</html>" if good else page).encode(), []
+            if good:  # a new session: user id 1 and a login cookie of its own
+                cookie = "c%d" % SESSIONS["next"]
+                SESSIONS["next"] += 1
+                SESSIONS["tokens"].add("1-" + cookie)
+                cookies = ["Bugzilla_login=1; Path=/", "Bugzilla_logincookie=%s; Path=/" % cookie]
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
-        if cookie:
+        for cookie in cookies:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
@@ -94,11 +104,18 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         if u.path == "/index.cgi":
             return self.web_login(method)
+        SESSIONS["urls"].append(self.path)
         if u.path == "/rest/version":
             return self.reply(200, {"version": "5.0.6"})
+        if u.path == "/rest/logout":  # ends the session of the token only
+            SESSIONS["tokens"].discard(q.get("Bugzilla_token", [""])[0])
+            return self.reply(200, {})
         if "Bugzilla_api_key" in q:
             if q["Bugzilla_api_key"] != ["key1"]:
                 return self.reply(400, {"error": True, "code": 306, "message": "The API key you specified is invalid."})
+        elif "Bugzilla_token" in q:
+            if not SESSIONS["take"] or q["Bugzilla_token"][0] not in SESSIONS["tokens"]:
+                return self.reply(400, {"error": True, "code": 32000, "message": DEAD})
         elif q.get("Bugzilla_login") != [ME] or q.get("Bugzilla_password") != ["pw"]:
             return self.reply(401, {"error": True, "code": 300, "message": "login required"})
         path = u.path[len("/rest/"):]
@@ -266,7 +283,81 @@ def main():
         missing = bz.apply_one(server, 4, {"action": "fixed", "comment": "Đã sửa: x.", "attachments": ["/nope.png"]})
         assert missing["result"] == "error" and "not found" in missing["error"]
         assert STATE["bugs"][4]["status"] == "CONFIRMED", "nothing is sent when an attachment is missing"
+        # --attach-root: only files inside the given folders go out (an agent may write plan.json).
+        images = os.path.join(TMP, "images")
+        os.makedirs(images, exist_ok=True)
+        mine = os.path.join(images, "mine.png")
+        with open(mine, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + b"y" * 32)
+        entry = {"action": "fixed", "comment": "Đã sửa: y.", "attachments": [shot]}
+        outside = bz.apply_one(server, 5, entry, roots=[images])
+        assert outside["result"] == "error" and "outside" in outside["error"], outside
+        assert STATE["bugs"][5]["status"] == "CONFIRMED" and STATE["atts"][5] == [], "nothing is sent for that bug"
+        try:
+            os.symlink(shot, os.path.join(images, "link.png"))
+            linked = bz.apply_one(server, 5, dict(entry, attachments=["images/link.png"]), base_dir=TMP, roots=[images])
+            assert linked["result"] == "error" and "outside" in linked["error"], "a link out of the folder is outside"
+        except (OSError, NotImplementedError):
+            pass  # Windows without the right to make links
+        inner = bz.apply_one(server, 5, dict(entry, attachments=[mine]), roots=[images])
+        assert inner["result"] == "updated" and inner["attached"] == 1, inner
     run("plan attachments are uploaded after the comment, once, and missing files stop the update", attachments)
+
+    def plan_keys():
+        work = tempfile.mkdtemp(dir=TMP)
+        plan = os.path.join(work, "plan.json")
+        with open(plan, "w", encoding="utf-8") as f:
+            json.dump({"server": base, "bugs": {"6": {"action": "comment", "comment": "Ghi chú."}, "ghi chú": "x", "7": "?"}}, f)
+        script = [sys.executable, os.path.join(HERE, "bugzilla.py"), "apply", plan]
+        r = subprocess.run(script + ["--only", "6", "7"], capture_output=True)
+        assert r.returncode == 0, r.stderr
+        assert STATE["comments"][6][-1]["text"] == "Ghi chú." and STATE["bugs"][7]["status"] == "CONFIRMED"
+        r = subprocess.run(script, capture_output=True)
+        assert r.returncode == 1 and "not a bug id" in r.stdout.decode("utf-8"), r.stdout
+    run("apply skips plan keys that are not bug ids, and entries that are not objects", plan_keys)
+
+    def tokens():
+        saved = bz.load_config()
+        cfg = bz.load_config()
+        cfg["servers"][base].pop("token", None)
+        bz.save_config(cfg)
+        SESSIONS.update(urls=[], posts=0)
+        bz.Server(base).bugs([1])
+        token = bz.load_config()["servers"][base].get("token")
+        assert token in SESSIONS["tokens"] and SESSIONS["posts"] == 1, "the web login's session is the REST token, kept"
+        bz.Server(base).bugs([2])
+        assert SESSIONS["posts"] == 1, "the next runs use the kept token: no new login"
+        SESSIONS["tokens"].discard(token)  # expired, logged out, or the password changed
+        bz.Server(base).bugs([3])
+        renewed = bz.load_config()["servers"][base].get("token")
+        assert renewed in SESSIONS["tokens"] and renewed != token and SESSIONS["posts"] == 2, "a dropped token is renewed"
+        assert not any("Bugzilla_password" in u for u in SESSIONS["urls"]), "the password is in no URL"
+        os.environ["BUGZILLA_LOGIN"] = "someone@example.com"
+        try:
+            assert bz.Server(base).token is None, "an account from the environment never uses the saved token"
+        finally:
+            del os.environ["BUGZILLA_LOGIN"]
+        SESSIONS["take"] = False  # a server that takes no token: the password, as before
+        try:
+            plain = bz.Server(base)
+            plain.bugs([4])
+            plain.bugs([5])
+            assert "token" not in bz.load_config()["servers"][base] and SESSIONS["posts"] == 3, "one try per run"
+            assert any("Bugzilla_password" in u for u in SESSIONS["urls"])
+        finally:
+            SESSIONS["take"] = True
+        cfg = bz.load_config()
+        cfg["servers"][base].update(password="old", token="1-gone")  # the password changed on Bugzilla
+        bz.save_config(cfg)
+        try:
+            bz.Server(base).bugs([1])
+            raise AssertionError("a refused password must stop the run")
+        except bz.LoginRefused as e:
+            assert e.reason == "password", e
+        assert SESSIONS["posts"] == 4, "one failed login per run, as with the password in each call"
+        assert "token" not in bz.load_config()["servers"][base], "the dead token is dropped"
+        bz.save_config(saved)
+    run("REST calls carry a session token from the web login, renewed when dropped, never the password", tokens)
 
     def intermittent():
         flag = lambda summary, text, who="qa@example.com": "intermittent" in bz.bug_flags(
@@ -358,12 +449,18 @@ def main():
             "login": ME, "password": "pw", "name": "Trần Minh Dũng", "api_key": "key1"}, cfg
         assert os.name == "nt" or oct(os.stat(os.environ["BUGZILLA_KIT_CONFIG"]).st_mode & 0o777) == "0o600"
         code, out = login(base, login=ME, password="pw")
-        assert code == 0 and "api_key" not in bz.load_config()["servers"][base], "a login without a key drops the old one"
+        entry = bz.load_config()["servers"][base]
+        assert code == 0 and "api_key" not in entry, "a login without a key drops the old one"
+        assert entry["token"] in SESSIONS["tokens"], "the sign-in's session is kept as the token"
+        r = subprocess.run(script + ["config", "show"], capture_output=True, text=True)
+        assert r.returncode == 0 and entry["token"] not in r.stdout, "show masks the token"
         r = subprocess.run(script + ["logout"], capture_output=True, text=True)
         assert r.returncode == 0 and json.loads(r.stdout) == {"ok": True, "server": base}
         cfg = bz.load_config()
         assert cfg["servers"][base] == {} and cfg["default_server"] == base, cfg
+        assert entry["token"] not in SESSIONS["tokens"], "logout ends the session on Bugzilla too"
         bz.save_config(saved)
+        assert not [f for f in os.listdir(TMP) if f.endswith(".tmp")], "no temporary config file is left"
     run("login checks the password and the API key, saves the account; logout forgets it", login_logout)
 
     httpd.shutdown()

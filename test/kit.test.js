@@ -10,10 +10,12 @@ import { baseOf, createKit, explainKitError } from "../server/kit.js";
 
 const ME = "dev@example.com";
 
-function fakeBugzilla() {
+// seen: the REST URLs it was sent.
+function fakeBugzilla(seen = []) {
   return http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const json = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (url.pathname.startsWith("/rest/")) seen.push(req.url);
     if (url.pathname === "/rest/version") return json(200, { version: "5.0.6" });
     if (url.pathname === "/index.cgi" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "Bugzilla_login_request_cookie=r1; Path=/" });
@@ -25,7 +27,7 @@ function fakeBugzilla() {
       req.on("end", () => {
         const form = new URLSearchParams(body);
         const good = form.get("Bugzilla_login") === ME && form.get("Bugzilla_password") === "pä ss\"w" && form.get("Bugzilla_login_token") === "tok";
-        res.writeHead(200, { "Content-Type": "text/html", ...(good ? { "Set-Cookie": "Bugzilla_logincookie=c1; Path=/" } : {}) });
+        res.writeHead(200, { "Content-Type": "text/html", ...(good ? { "Set-Cookie": ["Bugzilla_login=7; Path=/", "Bugzilla_logincookie=c1; Path=/"] } : {}) });
         // Bugzilla 5.0's error pages: a locked account, and the warning before a lockout.
         if (form.get("Bugzilla_login").startsWith("locked@")) {
           return res.end('<title>Account Locked</title><div id="error_msg" class="throw_error">Your IP (127.0.0.1) has been locked out of this account until 2026-12-08 16:05:12 ICT, as you have exceeded the maximum number of login attempts.</div>');
@@ -37,14 +39,16 @@ function fakeBugzilla() {
       });
       return undefined;
     }
-    if (url.pathname === "/rest/user") return json(200, { users: [{ id: 1, name: ME, real_name: "Lê Thu Hà" }] });
+    if (url.pathname === "/rest/user") return json(200, { users: [{ id: 7, name: ME, real_name: "Lê Thu Hà" }] });
+    if (url.pathname === "/rest/logout") return json(200, {});
     return json(404, { error: true, message: "no route" });
   });
 }
 
 test("kit: signs in through the script's stdin; the UI's account wins over BUGZILLA_* variables", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tro-ly-kit-"));
-  const bugzilla = fakeBugzilla();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bugzilla-fixer-kit-"));
+  const seen = [];
+  const bugzilla = fakeBugzilla(seen);
   await new Promise(r => bugzilla.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${bugzilla.address().port}`;
   const saved = { ...process.env };
@@ -65,11 +69,16 @@ test("kit: signs in through the script's stdin; the UI's account wins over BUGZI
     assert.equal(kit.account(base.toUpperCase()).login, ME, "server addresses compare without case");
     assert.equal(kit.account("http://other.example"), null);
     const file = path.join(tmp, "kit", "config.json");
-    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).servers[base].password, "pä ss\"w");
+    const entry = JSON.parse(fs.readFileSync(file, "utf8")).servers[base];
+    assert.equal(entry.password, "pä ss\"w");
+    assert.equal(entry.token, "7-c1", "the sign-in's web session becomes the REST token");
+    assert.ok(seen.length && seen.every(u => !/Bugzilla_password|p%C3%A4/.test(u)), "the password is in no URL");
     if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
     await kit.logout();
     assert.equal(kit.account(), null);
+    assert.ok(seen.some(u => u.startsWith("/rest/logout?") && u.includes("Bugzilla_token=7-c1")), "logout ends that session on Bugzilla");
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).servers[base].token, undefined);
     assert.equal(kit.defaultServer(), base, "the address stays in the kit config");
     assert.equal(createKit(loadConfig({ kitConfig: kitFile, bugzillaUrl: "" })).server(), base, "without bugzillaUrl: the kit config's server");
   } finally {

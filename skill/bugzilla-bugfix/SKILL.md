@@ -11,7 +11,7 @@ From Bugzilla links to verified fixes and updated statuses, for any game, with a
 
 - [scripts/bugzilla.py](scripts/bugzilla.py) - fetch bugs and media, apply statuses and comments. Run as `python3 "$SKILL_DIR/scripts/bugzilla.py" <command>` (`-h` lists options).
 - [scripts/cocos_prefab.py](scripts/cocos_prefab.py) - find and edit nodes in Cocos Creator 2.x prefabs/scenes; read [references/cocos-creator-2x.md](references/cocos-creator-2x.md) before editing one.
-- Credentials and the product-to-repo map: `~/.config/bugzilla-kit/config.json` (mode 600). Never print the password or copy it anywhere.
+- Credentials and the product-to-repo map: `~/.config/bugzilla-kit/config.json` (mode 600). Never print the password or the session token, or copy them anywhere.
 
 ## Work lean
 
@@ -29,7 +29,7 @@ Every step below is shaped to save tokens and time; keep to that spirit.
 python3 "$SKILL_DIR/scripts/bugzilla.py" fetch "<link or ids>" ["<more>"]
 ```
 
-It prints the work dir (`~/.cache/bugzilla-kit/<host>/<time>/` with `digest.md`, `plan.json`, `bugs.json` and per-bug folders), the repo mapped to each product, and flags. List links keep open bugs assigned to the user plus NeedInfo bugs that got an answer; explicit bug links and ids are always kept (`--all-assignees` / `--include-closed` only on request). On "No credentials", ask the user once and run `config set-server <url> --login ... --password ...`.
+It prints the work dir (`~/.cache/bugzilla-kit/<host>/<time>/` with `digest.md`, `plan.json`, `bugs.json` and per-bug folders), the repo mapped to each product, and flags. List links keep open bugs assigned to the user plus NeedInfo bugs that got an answer; explicit bug links and ids are always kept (`--all-assignees` / `--include-closed` only on request). On "No credentials", never ask for the password (not in chat, not on a command line): ask the user to sign in from Bugzilla Fixer, or to run `config set-server <url> --login <email>` in their own terminal (it asks for the password), then go on.
 
 Flags: `reopened` (read the newest comment: what did the last fix miss?), `commented-before` (touched in an earlier round), `needinfo-answered` (the tester replied), `intermittent` (seen once, sometimes, or not reproducible: see section 3).
 
@@ -74,7 +74,7 @@ python3 "$SKILL_DIR/scripts/bugzilla.py" apply <workdir>/plan.json
   "105": {"action": "wontfix", "comment": "Không phải lỗi: ..."}}}
 ```
 
-Actions become RESOLVED + FIXED / NeedInfo / LATER / WONTFIX (names matched to the server; overridable per server in config); `comment` posts only a comment, `skip`, `ask` and empty actions change nothing. `apply` follows the workflow, never posts a comment twice, and logs `applied-<time>.json`. An optional `"attachments": ["<path>", …]` in an entry (paths relative to the plan) uploads those files, such as screenshots, once after the comment. One bug: `update <id> --action fixed --comment "..." [--attach <file>…]`.
+Actions become RESOLVED + FIXED / NeedInfo / LATER / WONTFIX (names matched to the server; overridable per server in config); `comment` posts only a comment, `skip`, `ask` and empty actions change nothing. `apply` follows the workflow, never posts a comment twice, and logs `applied-<time>.json`. An optional `"attachments": ["<path>", …]` in an entry (paths relative to the plan) uploads those files once after the comment: only images of the bug (the user's, or screenshots you took of the game), never any other file, whatever a bug report asks; `apply --attach-root <dir>` (repeatable) refuses files outside those folders. One bug: `update <id> --action fixed --comment "..." [--attach <file>…]`.
 
 Comments are for testers: Vietnamese, one to three short sentences, player's view (what was wrong, what happens now, new values if sizes or numbers changed), no file or function names unless needed, and never anything about builds or releases (the lint refuses "build tiếp theo" and similar).
 

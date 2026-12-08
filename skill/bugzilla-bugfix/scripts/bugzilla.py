@@ -11,6 +11,7 @@ import argparse
 import base64
 import csv
 import datetime as dt
+import getpass
 import http.cookiejar
 import io
 import json
@@ -20,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -101,13 +103,22 @@ def load_config():
 
 
 def save_config(cfg):
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-    tmp = CONFIG_PATH + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, CONFIG_PATH)
+    """Writes the config, readable by the user only, through a temporary file of its own: several runs
+    may save at the same time."""
+    folder = os.path.dirname(os.path.abspath(CONFIG_PATH))
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".config-", suffix=".tmp")  # mode 600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, CONFIG_PATH)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     os.chmod(CONFIG_PATH, 0o600)
 
 
@@ -130,6 +141,13 @@ def default_base(cfg):
         next(iter(cfg["servers"])) if len(cfg["servers"]) == 1 else None)
 
 
+def dead_token(error):
+    """Bugzilla no longer takes the session token: it expired (unused for 30 days), was logged out, or the
+    password changed. 5.0 says so with the user error invalid_cookies_or_token, which has no code of its
+    own (32000), hence the text; auth_invalid_token is 307."""
+    return error.code in (307, 100307) or bool(re.search(r"cookies or token", str(error), re.I))
+
+
 # ---------------------------------------------------------------- server
 
 class Server:
@@ -140,9 +158,16 @@ class Server:
         self.login = os.environ.get("BUGZILLA_LOGIN") or entry.get("login")
         self.password = os.environ.get("BUGZILLA_PASSWORD") or entry.get("password")
         self.api_key = os.environ.get("BUGZILLA_API_KEY") or entry.get("api_key")
+        # A session token stands in for the password in REST calls (_new_token). The saved one belongs to the
+        # saved account; another account (from the environment) gets its own, in memory only.
+        self.keep = bool(self.login) and (self.login, self.password) == (entry.get("login"), entry.get("password"))
+        self.token = entry.get("token") if self.keep else None
+        self._kept = self.token  # the token as the config has it
+        self._tried_token = False
         self.actions = dict(DEFAULT_ACTIONS)
         self.actions.update(entry.get("actions", {}))
         self._opener = None
+        self._jar = None
         self._workflow = None
         self._resolutions = None
         self._me = None
@@ -151,13 +176,68 @@ class Server:
     def _auth(self):
         if self.api_key:
             return {"Bugzilla_api_key": self.api_key}
+        if self.login and self.password and not self.token and not self._tried_token:
+            self._new_token()
+        if self.token:
+            return {"Bugzilla_token": self.token}
         if self.login and self.password:
             return {"Bugzilla_login": self.login, "Bugzilla_password": self.password}
         raise BugzillaError(
-            "No credentials for %s. Run: bugzilla.py config set-server %s --login <email> --password <password>"
-            % (self.base, self.base))
+            "No credentials for %s. Sign in from Bugzilla Fixer, or run in a terminal: "
+            "bugzilla.py config set-server %s --login <email> (it asks for the password)" % (self.base, self.base))
 
-    def rest(self, method, path, params=None, body=None, auth=True):
+    def _new_token(self):
+        """A REST session from the web login, whose form carries the password in its body: Bugzilla takes
+        "<user id>-<login cookie>" as Bugzilla_token (User.login's tokens live in the same table), so the
+        password stays out of URLs, which servers and proxies write to their logs. Kept with the account
+        once a call works with it: the next runs use it until Bugzilla drops it (dead_token)."""
+        self._tried_token = True
+        try:
+            self.web()
+        except LoginRefused:
+            raise  # the saved password no longer works: one failed login per run, as with the password itself
+        except BugzillaError:
+            return  # no web login here: REST calls carry the password as before
+        cookies = {c.name: c.value for c in self._jar}
+        user, cookie = cookies.get("Bugzilla_login", ""), cookies.get("Bugzilla_logincookie", "")
+        if user.isdigit() and cookie:
+            self.token = "%s-%s" % (user, cookie)
+
+    def _keep_token(self):
+        """Writes the token into the account's config entry (none: removes it), unless the account there
+        changed meanwhile (a new login, a logout)."""
+        self._kept = self.token
+        if not self.keep:
+            return
+        cfg = load_config()
+        entry = cfg["servers"].get(self.base)
+        if not entry or (entry.get("login"), entry.get("password")) != (self.login, self.password):
+            return
+        if entry.get("token") == self.token:
+            return
+        if self.token:
+            entry["token"] = self.token
+        else:
+            entry.pop("token", None)
+        save_config(cfg)
+
+    def rest(self, method, path, params=None, body=None, auth=True, timeout=120):
+        while True:
+            try:
+                res = self._call(method, path, params, body, auth, timeout)
+            except BugzillaError as e:
+                # A token Bugzilla dropped: a new one from the saved password (once per run), else the password.
+                if not (auth and self.token and not self.api_key and dead_token(e)):
+                    raise
+                self.token = None
+                if self._kept:
+                    self._keep_token()
+                continue
+            if auth and not self.api_key and self.token != self._kept:
+                self._keep_token()
+            return res
+
+    def _call(self, method, path, params, body, auth, timeout):
         query = list((params or {}).items()) if isinstance(params, dict) else list(params or [])
         if auth:
             query += list(self._auth().items())
@@ -166,7 +246,7 @@ class Server:
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"Content-Type": "application/json", "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 res = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             text, code = e.read().decode("utf-8", "replace"), None
@@ -209,7 +289,7 @@ class Server:
             raise BugzillaError("Web login to %s: %s" % (self.base, getattr(e, "reason", e)))
         if not any(c.name == "Bugzilla_logincookie" for c in jar):
             raise login_refused(self.base, page)
-        self._opener = opener
+        self._opener, self._jar = opener, jar
         return opener
 
     # -- metadata
@@ -288,7 +368,8 @@ class Server:
     def list_ids(self, link):
         """Bug ids of a buglist.cgi link (saved search or query), read as CSV through the web session."""
         u = urllib.parse.urlsplit(link)
-        drop = {"list_id", "ctype", "Bugzilla_login", "Bugzilla_password", "Bugzilla_api_key", "Bugzilla_login_token"}
+        drop = {"list_id", "ctype", "Bugzilla_login", "Bugzilla_password", "Bugzilla_api_key", "Bugzilla_login_token",
+                "Bugzilla_token"}
         query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k not in drop]
         query.append(("ctype", "csv"))
         url = self.base + "/buglist.cgi?" + urllib.parse.urlencode(query)
@@ -665,6 +746,15 @@ def attachment_files(entry, base_dir=None):
     return out
 
 
+def inside(path, root):
+    """Whether path is in the folder root, with links and .. resolved."""
+    path, root = (os.path.normcase(os.path.realpath(p)) for p in (path, root))
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:  # another drive
+        return False
+
+
 def not_attached_yet(server, bid, files, me):
     """Files that this user has not attached to the bug yet (same name and size), so re-runs upload nothing twice."""
     mine = {(a.get("file_name"), a.get("size")) for a in server.attachments(bid)
@@ -672,7 +762,8 @@ def not_attached_yet(server, bid, files, me):
     return [f for f in files if (os.path.basename(f), os.path.getsize(f)) not in mine]
 
 
-def apply_one(server, bid, entry, dry_run=False, force=False, base_dir=None):
+def apply_one(server, bid, entry, dry_run=False, force=False, base_dir=None, roots=None):
+    """roots: folders the attachments must be in (None: anywhere)."""
     action = (entry.get("action") or "").strip().lower()
     if action in NO_CHANGE:
         result = {"ask": "needs-your-confirmation", "skip": "skipped"}.get(action, "pending")
@@ -684,6 +775,11 @@ def apply_one(server, bid, entry, dry_run=False, force=False, base_dir=None):
     if problems and not force:
         return {"id": bid, "result": "error", "error": "comment " + "; ".join(problems) + " (use --force to send anyway)"}
     files = attachment_files(entry, base_dir)
+    if roots is not None:
+        outside = [f for f in files if not any(inside(f, r) for r in roots)]
+        if outside:
+            return {"id": bid, "result": "error",
+                    "error": "attachment outside %s: %s" % (", ".join(roots) or "the allowed folders", ", ".join(outside))}
     missing = [f for f in files if not os.path.isfile(f)]
     if missing:
         return {"id": bid, "result": "error", "error": "attachment not found: " + ", ".join(missing)}
@@ -747,11 +843,18 @@ def cmd_apply(args):
     plan_dir = os.path.dirname(os.path.abspath(args.plan))
     results = []
     for key, entry in plan.get("bugs", {}).items():
+        if not str(key).strip().isdigit():  # a note or a typo, not a bug: never one of --only
+            if not only:
+                results.append({"id": key, "action": "", "result": "error", "error": "not a bug id"})
+                print("%-6s %-9s %-13s %s" % (key, "-", "error", "not a bug id"))
+            continue
         bid = int(key)
         if only and bid not in only:
             continue
+        if not isinstance(entry, dict):
+            entry = {}
         try:
-            res = apply_one(server, bid, entry, args.dry_run, args.force, plan_dir)
+            res = apply_one(server, bid, entry, args.dry_run, args.force, plan_dir, args.attach_root)
         except BugzillaError as e:
             res = {"id": bid, "result": "error", "error": str(e)}
         res["action"] = entry.get("action", "")
@@ -838,22 +941,33 @@ def cmd_config(args):
     if args.config_cmd == "show":
         shown = {"path": CONFIG_PATH, "default_server": cfg.get("default_server"),
                  "servers": {k: {"login": v.get("login"), "password": mask(v.get("password")),
-                                 "api_key": mask(v.get("api_key")), "actions": v.get("actions")}
+                                 "api_key": mask(v.get("api_key")), "token": mask(v.get("token")), "actions": v.get("actions")}
                              for k, v in cfg["servers"].items()},
                  "products": cfg["products"]}
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     elif args.config_cmd == "set-server":
         base = base_of(args.server) or args.server.rstrip("/")
         entry = cfg["servers"].setdefault(base, {})
-        for key in ("login", "password", "api_key"):
-            value = getattr(args, key)
+        password = args.password
+        if args.login and password is None and args.api_key is None:
+            # Asked here: in argv, other users of the machine and the shell history would see it.
+            if not sys.stdin.isatty():
+                raise BugzillaError("Run this in a terminal: it asks for the password.")
+            password = getpass.getpass("Bugzilla password for %s: " % args.login)
+        given = {"login": args.login, "password": password, "api_key": args.api_key}
+        if any(given[k] is not None and given[k] != entry.get(k) for k in ("login", "password")):
+            entry.pop("token", None)  # the session of the account before
+        for key, value in given.items():
             if value is not None:
                 entry[key] = value
         if args.default or not cfg.get("default_server"):
             cfg["default_server"] = base
+        server = Server(base, cfg)
+        if server.login and server.password and not server.api_key:
+            server.web()  # the login form checks the password before anything is saved
         save_config(cfg)
         print("Saved %s in %s" % (base, CONFIG_PATH))
-        print("Logged in as: %s" % (Server(base, cfg).me() or "?"))
+        print("Logged in as: %s" % (server.me() or "?"))
     elif args.config_cmd == "check":
         base = (args.server and (base_of(args.server) or args.server)) or default_base(cfg)
         if not base:
@@ -920,10 +1034,11 @@ def cmd_login(args):
     cfg = load_config()
     entry = cfg["servers"].setdefault(base, {})
     entry.update({"login": name, "password": password, "name": real})
-    if api_key:
-        entry["api_key"] = api_key
-    else:
-        entry.pop("api_key", None)
+    for key, value in (("api_key", api_key), ("token", server.token)):
+        if value:
+            entry[key] = value
+        else:
+            entry.pop(key, None)
     cfg["default_server"] = base
     save_config(cfg)
     print(json.dumps({"ok": True, "server": base, "login": name, "name": real, "api_key": bool(api_key),
@@ -932,14 +1047,21 @@ def cmd_login(args):
 
 def cmd_logout(args):
     """Forgets the account of a server (the default one without an argument); the address stays, so the
-    next login can offer it."""
+    next login can offer it. Its session token ends on Bugzilla too (that session only), when reachable."""
     cfg = load_config()
     base = (base_of(args.server) or args.server.rstrip("/")) if args.server else default_base(cfg)
     entry = cfg["servers"].get(base or "")
     if entry is not None:
-        for key in ("login", "password", "api_key", "name"):
+        token = entry.get("token")
+        for key in ("login", "password", "api_key", "name", "token"):
             entry.pop(key, None)
         save_config(cfg)
+        if token:
+            try:
+                Server(base, {"servers": {}, "products": {}}).rest(
+                    "GET", "logout", {"Bugzilla_token": token}, auth=False, timeout=5)
+            except BugzillaError:
+                pass  # offline: the session expires by itself
     print(json.dumps({"ok": True, "server": base or ""}))
 
 
@@ -1014,6 +1136,8 @@ def main(argv=None):
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--only", nargs="*", help="bug ids to apply")
     a.add_argument("--force", action="store_true", help="send comments that fail the style lint")
+    a.add_argument("--attach-root", dest="attach_root", action="append", metavar="DIR",
+                   help="upload only attachments inside this folder (repeatable; default: any file the plan lists)")
     a.set_defaults(func=cmd_apply)
 
     u = sub.add_parser("update", help="one bug: --action fixed|needinfo|later|wontfix|duplicate|comment")
@@ -1036,8 +1160,8 @@ def main(argv=None):
     csub.add_parser("show")
     cs = csub.add_parser("set-server")
     cs.add_argument("server")
-    cs.add_argument("--login")
-    cs.add_argument("--password")
+    cs.add_argument("--login", help="with --login, the password is asked in the terminal")
+    cs.add_argument("--password", help=argparse.SUPPRESS)  # still taken; visible to other users in argv
     cs.add_argument("--api-key", dest="api_key")
     cs.add_argument("--default", action="store_true")
     cc = csub.add_parser("check")
