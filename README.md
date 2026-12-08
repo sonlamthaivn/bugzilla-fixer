@@ -80,9 +80,10 @@ Lượt chạy, ảnh và cài đặt nằm trong `data/` và `config.json` củ
 
 Mỗi người dùng tài khoản Bugzilla của mình. Lần đầu mở giao diện, bạn nhập:
 
-- **Địa chỉ Bugzilla**: ví dụ `http://bugzilla.example.com`, hoặc dán link một bug bất kỳ;
-- **Tài khoản** và **Mật khẩu**: như khi đăng nhập trang Bugzilla;
-- **API key** (không bắt buộc): tạo trong Bugzilla, *Preferences → API Keys*. Có key thì mình dùng key khi đọc và cập nhật bug, mật khẩu chỉ dùng để mở link danh sách bug (saved search).
+- **Địa chỉ Bugzilla**: ví dụ `http://bugzilla.example.com`;
+- **Tài khoản** và **Mật khẩu**: như khi đăng nhập trang Bugzilla.
+
+Chưa đăng nhập mà đã có link bug cần sửa thì cứ dán link đó vào ô **Địa chỉ Bugzilla**: mình lấy địa chỉ server từ link, đăng nhập xong thì mở form **Sửa bug mới** với link đó. Lần đầu dùng thì mình đưa bạn qua trang **Cài đặt** để chọn thư mục game trước; link vẫn chờ sẵn trong form. Nếu bạn đã đăng xuất ở tab khác mà vẫn bấm **Bắt đầu sửa bug**, mình đưa bạn về trang đăng nhập (điền sẵn địa chỉ của link), đăng nhập xong thì trả lại form như cũ.
 
 Mình kiểm tra tài khoản với Bugzilla rồi mới lưu. Góc trên hiện tên bạn và server đang dùng; nút **Đăng xuất** xoá tài khoản khỏi máy (địa chỉ server được giữ để lần sau khỏi gõ lại). Khi mình đang tải bug hoặc cập nhật Bugzilla thì chưa đăng xuất được. Đổi mật khẩu Bugzilla thì bạn đăng xuất rồi đăng nhập lại.
 
@@ -197,7 +198,6 @@ Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa l
 
 - Server chỉ nghe trên `127.0.0.1`: nó sửa repo trên máy và đăng comment lên Bugzilla bằng tài khoản của bạn. Nó cũng từ chối yêu cầu thay đổi đến từ trang web khác và yêu cầu mang tên host lạ, để một trang web bạn đang mở không thể tạo lượt hay cập nhật Bugzilla thay bạn. Mở giao diện bằng `http://127.0.0.1:4870` hoặc `http://localhost:4870`.
 - Mật khẩu Bugzilla chỉ được lưu trong `~/.config/bugzilla-kit/config.json` (Windows: `%USERPROFILE%\.config\bugzilla-kit\config.json`), chỉ tài khoản máy của bạn đọc được. Lúc đăng nhập, mật khẩu đi từ trình duyệt qua server tới script của skill (qua stdin, không nằm trên dòng lệnh); server không lưu và không trả mật khẩu qua API.
-- Các lệnh REST gửi tài khoản trong tham số URL (có Bugzilla bỏ qua header). Nếu Bugzilla của bạn chạy `http://` (không mã hoá), nên dùng API key: mật khẩu khi đó không nằm trên các URL đó.
 - Agent được dặn không tự cập nhật Bugzilla và không commit; việc cập nhật do server làm bằng script của skill.
 - Đừng đổi `host` trong `config.json` thành `0.0.0.0`: khi đó ai cùng mạng cũng dùng được tài khoản Bugzilla và agent trên máy bạn.
 
@@ -205,5 +205,5 @@ Trang **Cài đặt** ghi thư mục dự án vào `config.json` (không đưa l
 
 - `npm run dev`: tự khởi động lại khi sửa code server. `npm test`: chạy test (không tốn token, không đụng Bugzilla). `python3 skill/bugzilla-bugfix/scripts/selftest.py` (Windows: `py -3 …`): test của skill với một Bugzilla giả.
 - `AGENTS.md` mô tả cấu trúc code, cho người và cho agent sửa trợ lý.
-- Gặp lỗi hoặc muốn góp ý: mở issue, kèm vài dòng cuối trong cửa sổ chạy trợ lý (hoặc `data/server.log`). Đừng dán mật khẩu hay API key.
+- Gặp lỗi hoặc muốn góp ý: mở issue, kèm vài dòng cuối trong cửa sổ chạy trợ lý (hoặc `data/server.log`). Đừng dán mật khẩu.
 - Giấy phép MIT (xem `LICENSE`). Font VT323 và Press Start 2P theo giấy phép SIL OFL (`public/fonts/`).

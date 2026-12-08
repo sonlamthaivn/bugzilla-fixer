@@ -82,7 +82,7 @@ async function api(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
 }
 
@@ -685,6 +685,15 @@ async function submitNewRun(form) {
     drafts.clear("new:request");
     location.hash = "#/run/" + run.id;
   } catch (error) {
+    if (error.status === 401) {
+      // Signed out meanwhile (in another tab, say): sign in, then this form comes back as it was.
+      pendingPrefill = { link: data.get("link"), project: data.get("project"), engine: data.get("engine"), model: currentModel(form),
+        effort: data.get("effort") || "", autoApply: data.get("autoApply") === "on", testerVoice: data.get("testerVoice") === "on" };
+      config.account = account = null;
+      renderAccount();
+      route();
+      return;
+    }
     form.querySelector("#form-error").textContent = error.message;
     button.disabled = false;
   }
@@ -692,23 +701,36 @@ async function submitNewRun(form) {
 
 // ---- Bugzilla account: each person signs in with their own; the script keeps it on this machine ----
 
+// Links to bugs or bug lists typed where the Bugzilla address goes: the login page takes the address
+// from them and keeps them for the new-run form. Pasted lines may come joined by spaces, or by nothing.
+const bugLinks = text => String(text || "").split(/\s+|(?=https?:\/\/)/i)
+  .filter(s => /^https?:\/\/\S+\/(show_bug|buglist)\.cgi\?/i.test(s));
+// The Bugzilla address of a link, read as the server reads it (baseOf in server/kit.js).
+function serverOf(link) {
+  const m = /^(https?:\/\/[^/?#\s]+)([^?#\s]*)/i.exec(String(link || "").trim());
+  if (!m) return "";
+  const at = m[2].search(/\/(show_bug|buglist|attachment|query|index)\.cgi|\/rest(\.cgi)?\//i);
+  return m[1] + (at >= 0 ? m[2].slice(0, at) : m[2]).replace(/\/+$/, "");
+}
+
 function renderLogin() {
-  const server = config.bugzillaServer || "";
+  // A new-run form sent while signed out waits for the sign-in, on the server of its links.
+  const pending = String((pendingPrefill && pendingPrefill.link) || "").trim();
+  const waiting = bugLinks(pending);
+  const server = serverOf(waiting[0]) || config.bugzillaServer || "";
   paint(`
     <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Đăng nhập Bugzilla</h1>
       <div class="tag">Chào bạn! Mình là Trợ Lý Fix Bug.</div>
       <p class="muted">Mình đọc bug và cập nhật trạng thái bằng chính tài khoản Bugzilla của bạn, nên bạn đăng nhập một lần trước nhé.</p></div></div></div>
     <form id="login" class="panel login-form">
+      ${pending ? `<p class="waiting">Đăng nhập xong, mình mở lại form <b>Sửa bug mới</b> với link bạn vừa dán${waiting.length ? `: <code>${esc(waiting[0])}</code>${waiting.length > 1 ? ` và ${waiting.length - 1} link khác` : ""}` : ""}.</p>` : ""}
       <label class="field"><span class="label">Địa chỉ Bugzilla</span>
         <input type="text" name="server" required value="${esc(server)}" placeholder="http://bugzilla.example.com" autocomplete="url" spellcheck="false">
-        <small>Dán link một bug bất kỳ cũng được, mình tự lấy địa chỉ.</small></label>
+        <small>Dán luôn link bug cần sửa cũng được: mình lấy địa chỉ từ link, đăng nhập xong thì mở form Sửa bug mới với link đó.</small></label>
       <label class="field"><span class="label">Tài khoản</span>
         <input type="text" name="login" required autocomplete="username" spellcheck="false" placeholder="Email đăng nhập Bugzilla"></label>
       <label class="field"><span class="label">Mật khẩu</span>
         <input type="password" name="password" required autocomplete="current-password"></label>
-      <label class="field"><span class="label">API key (không bắt buộc)</span>
-        <input type="password" name="apiKey" autocomplete="off" spellcheck="false">
-        <small>Có API key thì mình dùng key khi đọc và cập nhật bug; mật khẩu chỉ dùng để mở link danh sách bug (saved search). Tạo key trong Bugzilla: Preferences → API Keys.</small></label>
       <div class="actions"><button class="button cta" type="submit">▶ Đăng nhập</button></div>
       <p id="form-error" class="error-box"></p>
       <p class="muted small-print">Mật khẩu chỉ lưu trên máy bạn, trong <code>~/.config/bugzilla-kit/config.json</code> (chỉ tài khoản máy của bạn đọc được), và chỉ được gửi tới Bugzilla.</p>
@@ -723,16 +745,24 @@ async function submitLogin(form) {
   error.textContent = "";
   button.disabled = true;
   button.classList.add("busy");
+  const entered = String(data.get("server") || "").trim();
+  const links = bugLinks(entered);
   try {
     const r = await api("/account/login", { method: "POST", body: {
-      server: data.get("server"), login: data.get("login"), password: data.get("password"), apiKey: data.get("apiKey"),
+      server: links[0] || entered, login: data.get("login"), password: data.get("password"),
     } });
     config.account = account = r.account;
     config.bugzillaServer = account.server;
     renderAccount();
     toast(`Chào ${who()}! Bạn đã đăng nhập Bugzilla.`, "ok");
-    // First time on this machine: the game folders next. Otherwise the page asked for before signing in.
-    if (!config.projectRoots.length && !localProjects.length && location.hash !== "#/settings") location.hash = "#/settings";
+    if (links.length) pendingPrefill = { ...(pendingPrefill || {}), link: links.join("\n") };
+    const waiting = Boolean(pendingPrefill && pendingPrefill.link);
+    // First time on this machine: the game folders first; links pasted wait for the new-run form.
+    // Otherwise the new-run form with those links, or the page asked for before signing in.
+    if (!config.projectRoots.length && !localProjects.length) {
+      if (waiting) toast("Chọn thư mục game xong thì bấm ▶ Sửa bug thôi: link bạn dán đã có sẵn trong form.");
+      if (location.hash !== "#/settings") location.hash = "#/settings"; else route();
+    } else if (waiting) navigateNew(pendingPrefill);
     else route();
   } catch (e) {
     if (!form.isConnected) return;
@@ -747,7 +777,7 @@ const logoutButton = document.getElementById("logout");
 function renderAccount() {
   const status = document.getElementById("skill-status");
   status.className = !config.skillFound ? "bad" : account ? "ok" : "";
-  status.title = account ? `${account.login} @ ${account.server}${account.apiKey ? " (API key)" : ""}` : config.skillDir;
+  status.title = account ? `${account.login} @ ${account.server}` : config.skillDir;
   status.firstElementChild.textContent = !config.skillFound ? `Không thấy skill tại ${config.skillDir}`
     : account ? `${account.name || account.login} · ${account.server.replace(/^https?:\/\//, "")}` : "Chưa đăng nhập Bugzilla";
   logoutButton.hidden = !account;
@@ -800,7 +830,7 @@ function renderSettings(data) {
     </section>
     <section class="panel">
       <h3>Tài khoản Bugzilla</h3>
-      <p><b>${esc(account.name || account.login)}</b> <span class="muted">${esc(account.login)} · ${esc(account.server)}${account.apiKey ? " · có API key" : ""}</span></p>
+      <p><b>${esc(account.name || account.login)}</b> <span class="muted">${esc(account.login)} · ${esc(account.server)}</span></p>
       <div class="actions"><button type="button" class="button ghost" data-do="logout">Đăng xuất</button></div>
     </section>
     ${roots.length ? `<div class="actions"><a class="button cta" href="#/new">▶ Sửa bug thôi</a></div>` : ""}`);
