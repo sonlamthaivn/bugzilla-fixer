@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { createServer } from "../server/index.js";
+import { createServer, start as startServer } from "../server/index.js";
 import { setup } from "./helpers.js";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
@@ -239,4 +239,23 @@ test("API: settings keep the game folders in the settings file; the folder dialo
   } finally {
     server.close();
   }
+});
+
+test("start: --open shows the page once listening; a busy port says the assistant may run already", async () => {
+  const ctx = setup();
+  const quiet = () => {};
+  const shown = [];
+  const server = startServer({ cfg: { ...ctx.cfg, port: 0 }, open: true, kit: ctx.kit, engines: ctx.engines, browse: url => shown.push(url), log: quiet });
+  await new Promise(r => server.once("listening", r));
+  const port = server.address().port;
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(shown, [`http://127.0.0.1:${port}`]);
+
+  const said = [];
+  const code = await new Promise(resolve => startServer({ cfg: { ...ctx.cfg, port }, open: true, kit: ctx.kit, engines: ctx.engines,
+    browse: url => shown.push(url), log: text => said.push(text), exit: resolve }));
+  assert.equal(code, 0);
+  assert.match(said[0], /đang được dùng: có thể trợ lý đã chạy sẵn/);
+  assert.deepEqual(shown, [`http://127.0.0.1:${port}`, `http://127.0.0.1:${port}`]);
+  server.close();
 });

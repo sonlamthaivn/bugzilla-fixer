@@ -5,6 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import { ROOT, expandHome, loadConfig, saveSettings } from "./config.js";
 import { baseOf, createKit } from "./kit.js";
 import { createEngines, engineAvailable, engineType } from "./engines.js";
@@ -245,12 +246,36 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
   return { server, cfg, manager };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { server, cfg } = createServer();
-  server.listen(cfg.port, cfg.host, () => {
-    console.log(`Trợ Lý Fix Bug: http://${cfg.host}:${cfg.port}`);
-    if (!fs.existsSync(path.join(cfg.skillDir, "scripts", "bugzilla.py"))) {
-      console.warn(`Không thấy skill tại ${cfg.skillDir} (đặt "skillDir" trong config.json).`);
-    }
+// The user's default browser on the page (--open, used by the launchers).
+function openBrowser(url) {
+  const [cmd, args] = process.platform === "darwin" ? ["open", [url]]
+    : process.platform === "win32" ? ["cmd.exe", ["/d", "/c", "start", "", url]] : ["xdg-open", [url]];
+  spawn(cmd, args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
+}
+
+// Listens, and with open shows the page in the browser. A busy port most likely means the assistant
+// already runs (started at login, or in another window): say so, show that page, and stop.
+export function start({ cfg = loadConfig(), open = false, browse = openBrowser, log = console.log, exit = code => process.exit(code), ...deps } = {}) {
+  const { server } = createServer({ cfg, ...deps });
+  const host = cfg.host === "0.0.0.0" ? "127.0.0.1" : cfg.host;
+  server.on("error", error => {
+    if (error.code !== "EADDRINUSE") throw error;
+    const url = `http://${host}:${cfg.port}`;
+    log(`Cổng ${cfg.port} đang được dùng: có thể trợ lý đã chạy sẵn ở ${url}. Đổi "port" trong config.json nếu đó là ứng dụng khác.`);
+    if (open) browse(url);
+    exit(open ? 0 : 1);
   });
+  server.listen(cfg.port, cfg.host, () => {
+    const url = `http://${host}:${server.address().port}`;
+    log(`Trợ Lý Fix Bug: ${url}  (Ctrl+C để dừng)`);
+    if (!fs.existsSync(path.join(cfg.skillDir, "scripts", "bugzilla.py"))) {
+      log(`Không thấy skill tại ${cfg.skillDir} (đặt "skillDir" trong config.json).`);
+    }
+    if (open) browse(url);
+  });
+  return server;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  start({ open: process.argv.includes("--open") });
 }

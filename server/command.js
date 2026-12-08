@@ -7,7 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+// Windows app execution aliases (python.exe of the Microsoft Store, in WindowsApps) can be run but
+// not opened, so stat may fail on them where lstat sees the link; spawn only asks for a non-folder.
+const isFile = file => {
+  try { return fs.statSync(file).isFile(); } catch {}
+  if (process.platform !== "win32") return false;
+  try { return !fs.lstatSync(file).isDirectory(); } catch { return false; }
+};
 
 // The file a command runs: the path itself when it has a folder, else the first match on PATH.
 export function findOnPath(bin, { platform = process.platform, env = process.env, exists = isFile } = {}) {

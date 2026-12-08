@@ -8,6 +8,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node server/index.js",
+    "app": "node server/index.js --open",
     "dev": "node --watch server/index.js",
     "test": "node --test \"test/*.test.js\""
   }
