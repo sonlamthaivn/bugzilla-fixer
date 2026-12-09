@@ -486,7 +486,7 @@ td.empty { text-align: center; }
   white-space: pre-wrap; word-break: break-word; margin: 0 0 10px; padding: 8px 12px; max-height: 220px; overflow: auto;
   background: var(--term); color: var(--term-text); border: 3px solid var(--line); font: 12px/1.5 var(--font-mono);
 }
-.ask-text { position: relative; white-space: pre-wrap; background: var(--panel-2); padding: 10px 12px; border: 2px solid var(--line); margin: 8px 0 12px; }
+.ask-text { position: relative; background: var(--panel-2); padding: 10px 12px; border: 2px solid var(--line); margin: 8px 0 12px; }
 .say { display: flex; gap: 14px; align-items: flex-start; }
 .say .sprite { --s: 3px; flex: none; margin-top: 2px; }
 .say .ask-text { flex: 1; min-width: 0; margin-top: 4px; }
@@ -496,6 +496,27 @@ td.empty { text-align: center; }
 }
 .why > summary { margin: 0 0 6px; font-size: 13px; }
 .why .ask-text { margin-top: 0; }
+/* The agent's question in lines (ask.js): the context, "Chọn hướng:", the options under their letter
+   (the recommended one lime and tagged), the recommendation. */
+.ask-text p { margin: 0; }
+.ask-text p + p { margin-top: 6px; }
+.ask-text code { font: 12.5px var(--font-mono); padding: 0 4px; background: var(--panel); border: 1px solid var(--edge); overflow-wrap: anywhere; }
+.ask-lead { font-weight: 600; }
+.ask-opts { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.ask-opts > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.ask-opts > li > div { padding-top: 4px; }
+.ask-key {
+  min-width: 26px; padding: 3px 6px 4px; text-align: center; font: 19px/1 var(--font-pixel);
+  color: var(--text); background: var(--panel); border: 2px solid var(--line); box-shadow: 2px 2px 0 var(--shadow);
+}
+.ask-opts > li.rec .ask-key { background: var(--primary); color: var(--primary-text); }
+.ask-tag { display: inline-block; margin-left: 4px; padding: 0 5px 1px; font: 16px/1.1 var(--font-pixel); color: var(--ok); border: 2px solid currentColor; white-space: nowrap; }
+.ask-opts ul { list-style: none; margin: 3px 0 0; padding: 0; }
+.ask-opts ul li { position: relative; padding-left: 16px; }
+.ask-opts ul li + li { margin-top: 2px; }
+.ask-opts ul li::before { content: "–"; position: absolute; left: 2px; color: var(--muted); }
+.ask-rec { margin-top: 12px; padding: 6px 10px; border-left: 4px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.ask-text > :first-child { margin-top: 0; }
 .modes { display: flex; gap: 18px; flex-wrap: wrap; margin: 8px 0 12px; }
 .modes label { display: flex; gap: 8px; align-items: center; cursor: pointer; font: 20px/1.1 var(--font-pixel); }
 

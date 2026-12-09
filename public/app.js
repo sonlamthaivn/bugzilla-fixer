@@ -1,9 +1,11 @@
 // Bugzilla Fixer UI (vanilla JS, no build). Pages: overview (#/), project (#/project/<key>),
 // run (#/run/<id>, live), new run (#/new). Images pasted or dropped into a text field are uploaded
 // to /api/uploads and sent by name. Drafts (text and images) survive re-renders and reloads.
-// The pixel art (robot scenes, confetti) lives in pixel.js, the whack-a-bug mini game in game.js.
+// The pixel art (robot scenes, confetti) lives in pixel.js, the whack-a-bug mini game in game.js, and
+// the layout of the agent's questions (a line each: context, options, recommendation) in ask.js.
 import { robot, robotHead, bug, scene, phase, burstFrom, celebrate } from "./pixel.js";
 import { mountGame, gamePlaying, openGame, setGameNote } from "./game.js";
+import { askHtml, askText } from "./ask.js";
 
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");
@@ -357,7 +359,7 @@ function needinfoEditor(bug, key, runId) {
   return `<div class="todo">
     <div class="todo-head">${bugTitle(bug)} ${actionBadge("needinfo")}
       ${from ? `<span class="muted small">giữ từ ${from === runId ? "lượt này" : `<a href="#/run/${esc(from)}">lượt trước</a>`}</span>` : ""}</div>
-    ${bug.question ? `<details class="why" ${keepOpen("why-" + bug.id)}><summary>Mình cần biết gì</summary><div class="ask-text">${esc(bug.question)}</div></details>` : ""}
+    ${bug.question ? `<details class="why" ${keepOpen("why-" + bug.id)}><summary>Mình cần biết gì</summary><div class="ask-text">${askHtml(bug.question)}</div></details>` : ""}
     ${imgField(field, `<textarea rows="4" data-draft="${esc(field)}" placeholder="Comment hỏi tester">${esc(drafts.get(field, comment))}</textarea>`)}
     <div class="actions">
       <button class="button" data-do="send-needinfo" data-key="${esc(key)}" data-bug="${esc(bug.id)}" data-run="${esc(runId || "")}">Gửi NeedInfo lên Bugzilla</button>
@@ -457,7 +459,7 @@ function projectBugRows(p) {
   const rows = p.bugs.filter(test);
   if (!rows.length) return `<tr><td colspan="5" class="empty">Không có bug nào.</td></tr>`;
   return rows.map(b => {
-    const note = b.action === "ask" || (b.action === "needinfo" && b.state !== "sent") ? b.question || b.comment : (b.applied && b.applied.comment) || b.comment;
+    const note = b.action === "ask" || (b.action === "needinfo" && b.state !== "sent") ? askText(b.question || b.comment) : (b.applied && b.applied.comment) || b.comment;
     return `<tr class="state-${esc(b.state)}">
       <td class="id">${bugLink(b)}</td>
       <td>${esc(b.summary)}<div class="sub note">${esc(note)}</div>${b.userAnswer ? `<div class="sub">Bạn: ${esc(b.userAnswer)}</div>` : ""}</td>
@@ -918,7 +920,7 @@ function questionCard(run, bug) {
   return `
     <div class="question" data-bug="${esc(bug.id)}">
       <h4>${bugTitle(bug)} ${actionBadge(bug.action)}</h4>
-      <div class="say">${robotHead("think")}<div class="ask-text">${esc(bug.question || bug.comment || "Mình cần thêm thông tin cho bug này.")}</div></div>
+      <div class="say">${robotHead("think")}<div class="ask-text">${askHtml(bug.question || bug.comment || "Mình cần thêm thông tin cho bug này.")}</div></div>
       <div class="modes">
         ${radio(base, "answer", mode, "Trả lời để mình sửa tiếp")}
         ${needinfo ? radio(base, "tester", mode, "Gửi NeedInfo cho tester") : ""}
@@ -1060,7 +1062,7 @@ function decisionEditor(run, bug) {
 }
 
 function bugRow(run, bug) {
-  const note = bug.action === "ask" || (bug.action === "needinfo" && bug.state !== "sent") ? bug.question || bug.comment : (bug.applied && bug.applied.comment) || bug.comment;
+  const note = bug.action === "ask" || (bug.action === "needinfo" && bug.state !== "sent") ? askText(bug.question || bug.comment) : (bug.applied && bug.applied.comment) || bug.comment;
   return `<tr class="state-${esc(bug.state)}">
     <td class="id">${bugLink(bug)}</td>
     <td>${esc(bug.summary)}<div class="sub">${esc([bug.component, bug.severity, (bug.flags || []).join(", ")].filter(Boolean).join(" · "))}</div></td>

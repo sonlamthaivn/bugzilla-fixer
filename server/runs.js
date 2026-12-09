@@ -40,7 +40,7 @@ const planRules = (workDir, voice = true) => [
   `Record each decision in ${workDir}/plan.json:`,
   '- "fixed" / "later" / "wontfix" with "comment": the short Vietnamese comment for testers.',
   '- "needinfo" with "comment" (Vietnamese question for the tester) and "question" (Vietnamese: what you need, for the user, who may answer instead).',
-  '- "ask" with "question" (Vietnamese: the decision, the options and your recommendation).',
+  '- "ask" with "question" (Vietnamese, a line each: what to decide, every option as "A) …", then "Đề xuất: …").',
   ...(voice ? ['Comments: content only, short, clear and complete; no greeting or thanks (the UI adds them). If you address the tester, call them "bạn" and yourself "mình".'] : []),
   'Do not run `bugzilla.py apply`, add "attachments" or commit: the UI updates Bugzilla after review.',
   "Finish with a short Vietnamese summary.",

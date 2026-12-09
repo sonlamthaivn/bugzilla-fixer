@@ -99,7 +99,7 @@ Góc trên hiện tên bạn và server đang dùng; nút **Đăng xuất** xoá
    - **Mặc định** = model trong cấu hình của chính CLI (với Codex là `~/.codex/config.toml`). **Khác…** để gõ tên model tuỳ ý; **↻ tải lại** khi vừa cập nhật CLI.
 2. Server tải bug bằng script của skill, rồi chạy agent trong repo game. Log hiện trực tiếp: bước, lệnh agent chạy, lỗi, chi phí.
 3. Agent ghi quyết định cho từng bug. Với ô **Tự động chuyển trạng thái trên Bugzilla** (bật sẵn), bug **Đã sửa / Làm sau / Không phải lỗi** được chuyển trạng thái kèm comment ngay. Bỏ chọn ô này thì agent sửa xong sẽ **dừng lại** (trạng thái *Chờ bạn chuyển trạng thái*): bạn xem lại, sửa comment hoặc dán ảnh nếu cần, rồi bấm chuyển **từng bug** hoặc **Chuyển tất cả** khi muốn.
-4. Bug **Cần xác nhận** hoặc **Cần thông tin** hiện trong mục *Cần bạn trả lời*. Với từng bug, chọn:
+4. Bug **Cần xác nhận** hoặc **Cần thông tin** hiện trong mục *Cần bạn trả lời*. Câu hỏi của agent được tách thành từng dòng: bối cảnh, từng phương án (A, B…; phương án agent đề xuất có chữ cái nền xanh và nhãn *đề xuất*), cuối cùng là dòng **Đề xuất**. Với từng bug, chọn:
    - **Trả lời để mình sửa tiếp**: viết thông tin hoặc quyết định của bạn (dán ảnh được);
    - **Gửi NeedInfo cho tester** (bug cần thông tin): sửa câu hỏi, dán ảnh nếu muốn; bug chuyển RESOLVED NeedInfo kèm comment (ảnh thành tệp đính kèm trên Bugzilla);
    - **Để sau**: không đổi gì. Bug NeedInfo để sau nằm ở mục **NeedInfo chưa gửi**, luôn có nút **Gửi NeedInfo lên Bugzilla** (ở trang lượt và trang dự án).
