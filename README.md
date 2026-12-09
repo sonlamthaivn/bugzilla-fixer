@@ -26,7 +26,7 @@ Script `setup` kiểm tra tất cả những thứ trên, chỉ lệnh cài cái
 ### macOS
 
 ```bash
-git clone <địa-chỉ-repo> bugzilla-fixer
+git clone https://github.com/sonlamthaivn/bugzilla-fixer.git bugzilla-fixer
 cd bugzilla-fixer
 ./setup.sh
 ```
@@ -43,7 +43,7 @@ Trình duyệt tự mở `http://127.0.0.1:4870`. Đóng cửa sổ Terminal (ho
 Chưa có git thì cài trước: `winget install Git.Git`. Rồi trong PowerShell (hoặc Command Prompt):
 
 ```bat
-git clone <địa-chỉ-repo> bugzilla-fixer
+git clone https://github.com/sonlamthaivn/bugzilla-fixer.git bugzilla-fixer
 cd bugzilla-fixer
 .\setup.cmd
 ```
