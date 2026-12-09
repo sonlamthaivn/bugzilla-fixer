@@ -57,6 +57,10 @@ function defaults() {
     // Comments for testers get a greeting and thanks (server/voice.js): the new-run form's default, each
     // run chooses; false = the agent's text as it is.
     testerVoice: true,
+    // "Toàn quyền", the new-run form's default (each run chooses): the agents run every command without
+    // asking or a sandbox (engines.js). false = Claude asks on the run page, Codex keeps its sandbox, agy
+    // goes on past what it refuses (README, "Quyền của agent").
+    fullAccess: true,
     // What comments call each reporter, by Bugzilla login or the part before "@": { "tester01": "Lan" }.
     // Without an entry, the given name in their Bugzilla real name is used, or just "bạn".
     testerNames: {},

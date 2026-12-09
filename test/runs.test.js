@@ -7,6 +7,7 @@ import { createRunManager, firstPrompt, answersPrompt, continuePrompt } from "..
 import { filterDigest } from "../server/kit.js";
 import { projectKey } from "../server/store.js";
 import { dress } from "../server/voice.js";
+import { loadConfig } from "../server/config.js";
 import { setup, waitFor } from "./helpers.js";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
@@ -642,7 +643,7 @@ test("a cancelled run drops its requests; Claude set not to ask refuses them its
   assert.doesNotMatch(fs.readFileSync(path.join(state.workDir, "mock-args.txt"), "utf8"), /--input-format/);
 });
 
-test("Toàn quyền: the agent asks nothing, the run and its turns say so, and Làm tiếp can turn it off", async () => {
+test("Toàn quyền: on by default; the agent asks nothing, the run and its turns say so, and Làm tiếp can turn it off", async () => {
   const { cfg, kit, engines, flags } = setup();
   const manager = createRunManager({ cfg, kit, engines });
   flags.ask = "npm run build";
@@ -664,6 +665,14 @@ test("Toàn quyền: the agent asks nothing, the run and its turns say so, and L
   const plain = await manager.create({ link: "101", project: "Game", fullAccess: "yes" });
   assert.equal(manager.get(plain.id).options.fullAccess, false);
   await waitFor(settled(manager, plain.id), "settled");
+  // A run that does not say follows config.fullAccess, on by default (the new-run form starts from it).
+  assert.equal(loadConfig({ settingsFile: path.join(cfg.dataDir, "none.json") }).fullAccess, true);
+  cfg.fullAccess = true;
+  const byDefault = await manager.create({ link: "101", project: "Game" });
+  assert.equal(manager.get(byDefault.id).options.fullAccess, true);
+  await waitFor(settled(manager, byDefault.id), "settled");
+  assert.match(fs.readFileSync(path.join(manager.get(byDefault.id).workDir, "mock-args.txt"), "utf8"), /--dangerously-skip-permissions/);
+  cfg.fullAccess = false;
   flags.limitOnce = true;
   const stopped = await manager.create({ link: "101", project: "Game", fullAccess: true });
   await waitFor(() => manager.get(stopped.id).status === "error", "stopped");

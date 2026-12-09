@@ -135,6 +135,7 @@ test("API: config, projects, create run, live events, answers, static UI", async
     const config = await json("/api/config");
     assert.equal(config.body.engine, "mock");
     assert.equal(config.body.testerVoice, true, "the new-run form's default for the tester voice");
+    assert.equal(config.body.fullAccess, false, "the new-run form's default for Toàn quyền follows the config");
     assert.ok(!JSON.stringify(config.body).includes("password"));
     const projects = await json("/api/projects");
     assert.deepEqual(projects.body.map(p => p.name), ["Game"]);

@@ -1093,8 +1093,9 @@ export function createRunManager({ cfg, kit, engines }) {
           autoApply: input.autoApply !== undefined ? Boolean(input.autoApply) : cfg.autoApply,
           testerVoice: input.testerVoice !== undefined ? Boolean(input.testerVoice) : cfg.testerVoice !== false,
           engine, model: String(input.model || ""), effort: String(input.effort || ""),
-          // "Toàn quyền": the agent runs every command without asking (engines.js, per CLI).
-          fullAccess: input.fullAccess === true,
+          // "Toàn quyền": the agent runs every command without asking (engines.js, per CLI). Only true
+          // turns it on; a run that does not say follows config.fullAccess (on by default).
+          fullAccess: input.fullAccess !== undefined ? input.fullAccess === true : cfg.fullAccess === true,
         },
         status: "fetching", round: 0, sessionId: null, workDir: path.join(runsDir, id, "work"),
         server: "", bugs: [], skipped: [], log: [], summary: "", costUsd: 0, tokens: 0, error: "",

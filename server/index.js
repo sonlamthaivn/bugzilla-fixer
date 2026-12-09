@@ -145,7 +145,7 @@ export function createServer({ cfg = loadConfig(), kit, engines, manager, models
       if (route("GET", /^\/api\/config$/)) {
         return send(res, 200, {
           skillDir: cfg.skillDir, skillFound: fs.existsSync(kit.script), projectRoots: cfg.projectRoots,
-          engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, cleanup: cfg.cleanup,
+          engine: cfg.engine, engines: Object.keys(cfg.engines), autoApply: cfg.autoApply, testerVoice: cfg.testerVoice !== false, fullAccess: cfg.fullAccess === true, cleanup: cfg.cleanup,
           engineInfo: Object.fromEntries(Object.entries(cfg.engines).map(([name, e]) => [name, { available: engineAvailable(e), type: engineType(name, e), model: e.model || "", effort: e.effort || "" }])),
           model: (cfg.engines[cfg.engine] || {}).model || "", effort: (cfg.engines[cfg.engine] || {}).effort || "",
           account: accountView(kit.account()), bugzillaServer: kit.server(), platform: process.platform,

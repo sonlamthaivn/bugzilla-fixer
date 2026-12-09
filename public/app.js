@@ -556,7 +556,7 @@ function renderNew(prefill = {}) {
   const defaults = info[selected] || config;
   const autoApply = prefill.autoApply ?? config.autoApply;
   const testerVoice = prefill.testerVoice ?? config.testerVoice ?? true;
-  const fullAccess = prefill.fullAccess === true; // never on by default, nor carried by Chạy lại
+  const fullAccess = prefill.fullAccess ?? config.fullAccess === true; // on by default (config.fullAccess)
   paint(`
     <div class="page-head"><div class="head-bot">${robot("happy")}<div><h1>Sửa bug mới</h1>
       <div class="tag">Bạn dán link, mình lo phần còn lại.</div>
@@ -586,7 +586,7 @@ function renderNew(prefill = {}) {
           <small>Comment có câu chào gọi tên người tạo bug trước nội dung và câu cảm ơn sau nội dung, ví dụ: “Chào Linh, mình đã sửa lỗi này: … Nhờ Linh kiểm tra lại giúp nhé.”
           Bỏ chọn: comment chỉ có nội dung.</small></span>
       </label>
-      ${fullAccessToggle(fullAccess, true)}
+      ${fullAccessToggle(fullAccess)}
       <div class="row agent-row">
         <label class="field"><span class="label">Engine</span><select name="engine">${engineOptions(selected)}</select></label>
         <div class="field"><span class="label">Model <button type="button" class="linkish small" data-do="refresh-models" title="Hỏi lại CLI danh sách model">↻ tải lại</button></span>
@@ -604,16 +604,12 @@ function renderNew(prefill = {}) {
   bindAgentFields(form);
 }
 
-// "Toàn quyền" (a run's fullAccess): what each agent may do without asking, on and off. full: the
-// new-run form's long text; the continue form points back to it.
-function fullAccessToggle(checked, full) {
+// "Toàn quyền" (a run's fullAccess, on by default: config.fullAccess): the agents run every command
+// without asking. Its warning shows while it is on; the README explains both ways.
+function fullAccessToggle(checked) {
   return `<label class="toggle risky">
         <input type="checkbox" name="fullAccess" ${checked ? "checked" : ""}>
         <span><b>Toàn quyền: agent chạy mọi lệnh, không hỏi</b>
-          <small>${full
-            ? `Không chọn (nên dùng): Claude Code hỏi bạn ngay trên trang lượt chạy trước việc cần duyệt (nút Cho phép / Bỏ qua); Codex chạy trong sandbox, lệnh bị chặn thì bỏ qua và làm tiếp; Antigravity bị chặn lệnh thì mình tự cho agent làm tiếp, bỏ qua lệnh đó.
-          Chọn: không sandbox, không hỏi gì: agent đọc, sửa, xoá file và chạy lệnh (cả lệnh dùng mạng) trên máy bạn với quyền của bạn. Chỉ bật với repo bạn tin.`
-            : "Không sandbox, không hỏi gì (giải thích ở trang Sửa bug mới). Chỉ bật với repo bạn tin."}</small>
           <small class="risky-on">Lượt này agent có toàn quyền trên máy bạn: xem kỹ git diff trước khi commit nhé.</small></span>
       </label>`;
 }
@@ -1002,7 +998,7 @@ function continuePanel(run) {
     <p class="context-hint">${esc(CONTEXT_TEXT[contextMode(run, engine)])}</p>
     <div class="field"><span class="label">Lệnh cho agent (prompt)</span>
       ${imgField(field, `<textarea rows="3" data-draft="${esc(field)}">${esc(drafts.get(field, r.text))}</textarea>`)}</div>
-    ${fullAccessToggle(drafts.get(field + ":full", Boolean(run.options.fullAccess)), false)}
+    ${fullAccessToggle(drafts.get(field + ":full", Boolean(run.options.fullAccess)))}
     <details class="preview" ${keepOpen("preview-" + run.id)}><summary>Xem prompt đầy đủ sẽ gửi</summary>
       <pre class="prompt-preview">…</pre></details>
     <div class="actions"><button class="button" type="submit">Làm tiếp</button></div>
@@ -1230,11 +1226,8 @@ async function perform(action, el) {
   const run = view.name === "run" ? current : null;
   const d = el.dataset;
   switch (action) {
-    case "rerun": {
-      const options = { ...run.options };
-      delete options.fullAccess; // Toàn quyền is chosen again for each run
-      return navigateNew({ link: run.link, project: projectInput(run.project), request: run.request, ...options });
-    }
+    case "rerun": // the form comes back with the run's choices, Toàn quyền included
+      return navigateNew({ link: run.link, project: projectInput(run.project), request: run.request, ...run.options });
     case "approve":
     case "skip-approval": {
       const buttons = [...el.closest(".approval").querySelectorAll("button")];

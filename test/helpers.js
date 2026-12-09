@@ -12,8 +12,9 @@ export function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bugzilla-fixer-"));
   const repo = path.join(tmp, "Game");
   fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-  // settingsFile: never the developer's own config.json.
-  const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, port: 0, settingsFile: path.join(tmp, "config.json") });
+  // settingsFile: never the developer's own config.json. fullAccess: false: the runs here go the way
+  // Claude asks its host (the stream-json path); the default, on, has its own test.
+  const cfg = loadConfig({ dataDir: path.join(tmp, "data"), projectRoots: [tmp], engine: "mock", autoApply: true, fullAccess: false, port: 0, settingsFile: path.join(tmp, "config.json") });
   cfg.engines.mock2 = { ...cfg.engines.mock, type: "mock" }; // a second engine to switch to
   // The real agent CLIs are never run from tests: a turn sent to one by mistake fails at once.
   for (const name of ["claude", "codex", "antigravity"]) cfg.engines[name] = { ...cfg.engines[name], bin: path.join(tmp, `no-${name}`) };

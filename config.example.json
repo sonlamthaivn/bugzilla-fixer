@@ -5,6 +5,7 @@
   "engine": "claude",
   "autoApply": true,
   "testerVoice": true,
+  "fullAccess": true,
   "testerNames": { "tester01": "Lan" },
   "cleanup": { "compactAfterDays": 7, "deleteAfterDays": 0, "uploadsAfterDays": 7 },
   "engines": {
